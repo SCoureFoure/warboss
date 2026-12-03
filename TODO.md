@@ -88,8 +88,9 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
   `cost-from-transcript.ts` with their tests, or keep them as a library; undecided.
 - **Reconcile the ledger against `/cost`** for one real session (cost-ledger scoreboard): ledger total within ~2% of
   `/cost`. Needs the owner to read `/cost` at session end.
-- **Re-meter legacy rows from transcripts.** 59 ledger rows predate the 1h cache-write split and show as a range;
-  the transcripts under `~/.claude/projects/` can settle them exactly while they still exist.
+- **Re-meter legacy rows from transcripts** (optional). 59 rows in `.warboss-horde/archive/2026-12-03-ledger.jsonl`
+  predate the 1h cache-write split and show as a range; the transcripts under `~/.claude/projects/` can settle them
+  exactly while they still exist. The live ledger was rotated 2026-12-03, so fresh rows are unaffected.
 - **Rescore past E1b / E2 verdicts** under the corrected `meanCostPerGreenSession` (total cost / green count).
   Offline, from stored `reports/` artifacts. Unknown whether any verdict flips.
 - **Untested acceptance criteria** (drift F1, F2): membrane-core AC21, AC22 and readiness-gate AC21 have no test.

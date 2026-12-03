@@ -372,7 +372,9 @@ Plugin 0.6.0 made the board's **proportions** trustworthy
 ([specs/cost-ledger.spec.md](specs/cost-ledger.spec.md)). Rows are now priced when
 the board is read, from one pricing core, so a price fix re-prices all history;
 the earlier token shares above summed cheap cache reads with fresh tokens, and
-stored prices had gone stale. Re-read in dollars on the same ledger: the top tier
+stored prices had gone stale. Re-read in dollars on the same ledger (archived at
+[`.warboss-horde/archive/2026-12-03-ledger.jsonl`](.warboss-horde/archive/), with its
+verdicts; read it with `ledger.mjs summary --file <path> --verdicts <path>`): the top tier
 is **91–93% of spend** (the range is rows that predate the 1-hour cache-write
 split), decide:do is **10.1–13.5 : 1** (previously printed as 9.46 : 1 with 58M
 orchestrator tokens silently unpriced), and research subagents no longer count as
