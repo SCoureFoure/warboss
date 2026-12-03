@@ -162,6 +162,45 @@ test('one unparseable ts does not kill the board', () => {
   assert.ok(!res.stderr.includes('RangeError'));
 });
 
+// --- cost-ledger AC22 (specs/cost-ledger.spec.md) ---------------------------
+const cls = (input, output) => ({ input, output, cache_read: 0, cache_creation: 0, cache_creation_1h: 0, tokens: input + output });
+const h55 = (n, over = {}) => doer(n, { model: 'claude-haiku-5-5', ...cls(10000, 1000), ...over }); // $0.0015
+
+test('AC22 --json: runner and other subagents stay out of the doer tiers; read-time $; partial tasks; synthetic dropped', () => {
+  const dir = tmp();
+  const f = writeLedger(dir, [
+    h55(1, { est_usd: 999, task: 't0' }),                                                    // doer, stale stored $
+    h55(2, { agent_type: 'warboss-horde:runner', agent_id: 'r1', ...cls(20000, 0) }),       // runner $0.002
+    h55(3, { agent_type: 'general-purpose', agent_id: 'g1', model: 'claude-sonnet-5-5', tier: 'MID' }), // other $0.03
+    h55(4, { agent_id: 'u1', model: 'claude-haiku-5-9', task: 't1' }),                       // doer, unpriced
+    h55(5, { agent_id: 's1', model: '<synthetic>' }),                                        // dropped
+    '{broken',
+  ]);
+  const res = run('--file', f, '--json');
+  assert.equal(res.status, 0, res.stderr);
+  const j = JSON.parse(res.stdout);
+  assert.equal(j.rows, 4);
+  assert.equal(j.malformed, 1);
+  assert.deepEqual(j.roles, { orchestrator: 0, doer: 2, runner: 1, other: 1 });
+  assert.deepEqual(Object.keys(j.doerTiers), ['LOW']);
+  assert.equal(j.doerTiers.LOW.dispatches, 2);
+  assert.ok(Math.abs(j.spend.low - 0.0335) < 1e-9, `spend.low ${j.spend.low}`);
+  assert.equal(j.spend.unpriced, 1);
+  assert.ok(Math.abs(j.tasks.t0.usd.low - 0.0015) < 1e-9);
+  assert.equal(j.tasks.t1.usd.unpriced, 1);
+  assert.equal(j.decide.n, 0);
+  assert.equal(j.do.n, 4);
+});
+
+test('AC22 html marks partial spend and never prints a stale stored est_usd', () => {
+  const dir = tmp();
+  const f = writeLedger(dir, [h55(1, { est_usd: 999 }), h55(2, { agent_id: 'u1', model: 'claude-haiku-5-9' })]);
+  const res = run('--file', f);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(res.stdout.includes('partial: 1 unpriced'));
+  assert.ok(!res.stdout.includes('$999'));
+});
+
 test('every ts unparseable does not kill the board', () => {
   const dir = tmp();
   const f = writeLedger(dir, [1, 2, 3].map((n) => doer(n, { ts: 'garbage' })));

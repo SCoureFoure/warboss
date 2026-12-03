@@ -163,7 +163,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" summary
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dashboard.mjs" --out board.html
 ```
 
-**Manual fallback only** (hook cannot run: metering disabled, older client with no `transcript_path`, cost outside a subagent). Only an aggregate token count exists, so `est_usd` is a **blended estimate** (`prices` in `tiers.json`):
+**Manual fallback only** (hook cannot run: metering disabled, older client with no `transcript_path`, cost outside a subagent). Only an aggregate token count exists, so `est_usd` is a **blended estimate** (`blend` in `tiers.json`, derived from per-class prices), marked `blended` on the board:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" add '{"task":"<slug>","slice":"<what>","model":"haiku","tokens":7172,"round":1,"verdict":"green"}'

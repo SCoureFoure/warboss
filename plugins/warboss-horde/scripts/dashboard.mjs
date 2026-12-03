@@ -14,15 +14,17 @@
 //   node dashboard.mjs --root <dir>          search a different tree
 //   node dashboard.mjs --out board.html      write to a file instead of stdout
 //   node dashboard.mjs --file <ledger.jsonl> a single explicit ledger (no walk)
-//   node dashboard.mjs --tiers <tiers.json>  ladder for tier fallback (default ../tiers.json)
+//   node dashboard.mjs --tiers <tiers.json>  prices + ladder (default ../tiers.json)
+//   node dashboard.mjs --json                aggregate as JSON instead of HTML
 //
-// The dashboard reads `est_usd` straight off each row (already costed at log
-// time), so it never needs the price map — tiers.json is loaded only to map a
-// model → tier when a row predates the `tier` field.
+// The dashboard prices every row at read time from tiers.json via cost-core;
+// the stored `est_usd` is not read. tiers.json also maps a model → tier when a
+// row predates the `tier` field.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import { rowUsd, roleOf, tierOf, parseLedgerText, sumUsd, fmtUsd } from './cost-core.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
@@ -34,6 +36,7 @@ function parseArgs(argv) {
     else if (a === '--out') out.out = argv[++i];
     else if (a === '--file') out.file = argv[++i];
     else if (a === '--tiers') out.tiers = argv[++i];
+    else if (a === '--json') out.json = true;
     else out._.push(a);
   }
   return out;
@@ -94,22 +97,9 @@ function parseLedger(file) {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch {
-    return [];
+    return { rows: [], malformed: 0 };
   }
-  const all = text.split('\n').filter((l) => l.trim()).map((l) => {
-    try { return JSON.parse(l); } catch { return null; }
-  }).filter(Boolean);
-  const seen = new Map();
-  const rows = [];
-  for (const r of all) {
-    if (r && r.agent_id) {
-      const key = `${r.agent_id}::${r.model}`;
-      if (seen.has(key)) { rows[seen.get(key)] = r; continue; }
-      seen.set(key, rows.length);
-    }
-    rows.push(r);
-  }
-  return rows;
+  return parseLedgerText(text);
 }
 
 // Raw parse — no dedup, no fallback. Used only for the orchestrator "replay
@@ -124,7 +114,7 @@ function parseLedgerRaw(file) {
   }
   return text.split('\n').filter((l) => l.trim()).map((l) => {
     try { return JSON.parse(l); } catch { return null; }
-  }).filter(Boolean);
+  }).filter((r) => r && !(typeof r.model === 'string' && r.model.startsWith('<')));
 }
 
 // Last verdict per agent_id (later annotate wins).
@@ -139,100 +129,79 @@ function loadVerdicts(file) {
   return byId;
 }
 
-function loadLadder(args) {
+function loadTiers(args) {
   const tiersPath = args.tiers ? path.resolve(args.tiers) : path.resolve(__dirname, '..', 'tiers.json');
   try {
-    const cfg = JSON.parse(fs.readFileSync(tiersPath, 'utf8'));
-    return Array.isArray(cfg.ladder) ? cfg.ladder : [];
-  } catch { return []; }
-}
-
-function tierForModel(ladder, model) {
-  if (!Array.isArray(ladder) || !model) return null;
-  const m = String(model).toLowerCase();
-  // A rung's optional `match` lists every model id that serves that entropy
-  // band. The top rung needs it: an orchestrator you drive as opus one session
-  // and fable the next is one rung, not two, and a model missing from the
-  // ladder is counted `untiered` — it escapes the thesis accounting fail-open.
-  const names = (rung) => [rung && rung.model, ...(Array.isArray(rung && rung.match) ? rung.match : [])]
-    .map((n) => String(n || '').toLowerCase())
-    .filter(Boolean);
-  for (const rung of ladder) {
-    if (names(rung).some((lm) => m.includes(lm) || lm.includes(m))) return rung.tier || null;
-  }
-  for (const word of ['haiku', 'sonnet', 'fable', 'opus']) {
-    if (!m.includes(word)) continue;
-    const rung = ladder.find((r) => names(r).some((lm) => lm.includes(word)));
-    if (rung) return rung.tier || null;
-  }
-  return null;
+    return JSON.parse(fs.readFileSync(tiersPath, 'utf8'));
+  } catch { return {}; }
 }
 
 // --- aggregation ------------------------------------------------------------
 
-const isOrchestrator = (r) => r.agent_type === 'warboss-orchestrator';
+function aggregate(projects, tiers) {
+  const ladder = Array.isArray(tiers && tiers.ladder) ? tiers.ladder : [];
 
-function aggregate(projects, ladder) {
-  const tierOf = (r) => r.tier || tierForModel(ladder, r.model) || 'untiered';
-
-  const totals = {
-    dispatches: 0, doerDispatches: 0, tokens: 0, usd: 0, usdKnown: true,
-    decideUsd: 0, doUsd: 0, sawOrchestrator: false,
-  };
-  const byModel = new Map();   // model -> {dispatches, tokens, usd, usdKnown}
-  const byTier = new Map();    // tier  -> {dispatches, usd}  (doer rows only)
-  const byTask = new Map();    // task  -> {dispatches, tokens, usd, green, red}
+  const totals = { dispatches: 0, doerDispatches: 0, tokens: 0 };
+  const roles = { orchestrator: 0, doer: 0, runner: 0, other: 0 };
+  let malformed = 0;
+  const allRows = [], orchRows = [], nonOrchRows = [];
+  const modelRows = new Map();   // model -> rows
+  const tierRows = new Map();    // tier  -> doer rows
+  const taskRows = new Map();    // task  -> {rows, green, red} (doer rows only)
   const verdict = { annotated: 0, green: 0, red: 0, causes: new Map() };
   const series = [];           // {ts, usd, decide:bool} sorted later
   const perProject = [];
   const orchBySession = new Map(); // `${agent_id}::${model}` -> [{ts, cache_read}] (NOT deduped)
 
   for (const p of projects) {
-    const rows = parseLedger(p.ledgerFile);
+    const parsed = parseLedger(p.ledgerFile);
+    const rows = parsed.rows;
+    malformed += parsed.malformed;
     const verdicts = loadVerdicts(p.verdictsFile);
 
     for (const r of parseLedgerRaw(p.ledgerFile)) {
-      if (!isOrchestrator(r) || !r || !r.agent_id) continue;
+      if (roleOf(r) !== 'orchestrator' || !r.agent_id) continue;
       const key = `${r.agent_id}::${r.model}`;
       const arr = orchBySession.get(key) || [];
       arr.push({ ts: r.ts, cache_read: typeof r.cache_read === 'number' ? r.cache_read : 0 });
       orchBySession.set(key, arr);
     }
-    let pUsd = 0, pTok = 0, pDisp = 0, pGreen = 0, pRed = 0, pUsdKnown = true;
+    let pTok = 0, pGreen = 0, pRed = 0;
 
     for (const r of rows) {
-      const usd = typeof r.est_usd === 'number' ? r.est_usd : null;
       const tok = r.tokens || 0;
-      const orch = isOrchestrator(r);
+      const role = roleOf(r);
+      const orch = role === 'orchestrator';
 
+      roles[role] += 1;
       totals.dispatches += 1;
       totals.tokens += tok;
-      if (usd === null) totals.usdKnown = false; else totals.usd += usd;
-      pDisp += 1; pTok += tok;
-      if (usd === null) pUsdKnown = false; else pUsd += usd;
+      pTok += tok;
+      allRows.push(r);
 
-      const m = byModel.get(r.model) || { dispatches: 0, tokens: 0, usd: 0, usdKnown: true };
-      m.dispatches += 1; m.tokens += tok;
-      if (usd === null) m.usdKnown = false; else m.usd += usd;
-      byModel.set(r.model, m);
+      const mr = modelRows.get(r.model) || { dispatches: 0, tokens: 0, rows: [] };
+      mr.dispatches += 1; mr.tokens += tok; mr.rows.push(r);
+      modelRows.set(r.model, mr);
 
-      if (r.ts) series.push({ ts: r.ts, usd: usd || 0, decide: orch });
+      if (r.ts) series.push({ ts: r.ts, usd: rowUsd(r, tiers).low ?? 0, decide: orch });
 
       if (orch) {
-        totals.sawOrchestrator = true;
-        if (usd !== null) totals.decideUsd += usd;
+        orchRows.push(r);
       } else {
-        totals.doerDispatches += 1;
-        if (usd !== null) totals.doUsd += usd;
+        nonOrchRows.push(r);
+      }
 
-        const t = tierOf(r);
-        const tm = byTier.get(t) || { dispatches: 0, usd: 0 };
-        tm.dispatches += 1; tm.usd += usd || 0;
-        byTier.set(t, tm);
+      if (role === 'doer') {
+        totals.doerDispatches += 1;
+
+        const t = tierOf(r, ladder);
+        const tm = tierRows.get(t) || { dispatches: 0, rows: [] };
+        tm.dispatches += 1; tm.rows.push(r);
+        tierRows.set(t, tm);
 
         const taskKey = r.task || r.slice || '(untitled)';
-        const tk = byTask.get(taskKey) || { dispatches: 0, tokens: 0, usd: 0, green: 0, red: 0 };
-        tk.dispatches += 1; tk.tokens += tok; tk.usd += usd || 0;
+        const tk = taskRows.get(taskKey) || { dispatches: 0, tokens: 0, rows: [], green: 0, red: 0 };
+        tk.dispatches += 1; tk.tokens += tok; tk.rows.push(r);
 
         const v = verdicts.get(r.agent_id);
         if (v && v.verdict) {
@@ -244,15 +213,22 @@ function aggregate(projects, ladder) {
             verdict.causes.set(c, (verdict.causes.get(c) || 0) + 1);
           }
         }
-        byTask.set(taskKey, tk);
+        taskRows.set(taskKey, tk);
       }
     }
 
     perProject.push({
-      project: p.project, dispatches: pDisp, tokens: pTok, usd: pUsd,
-      usdKnown: pUsdKnown, green: pGreen, red: pRed,
+      project: p.project, dispatches: rows.length, tokens: pTok, usd: sumUsd(rows, tiers),
+      green: pGreen, red: pRed,
     });
   }
+
+  const byModel = new Map([...modelRows].map(([m, v]) => [m, { dispatches: v.dispatches, tokens: v.tokens, usd: sumUsd(v.rows, tiers) }]));
+  const doerTiers = new Map([...tierRows].map(([t, v]) => [t, { dispatches: v.dispatches, usd: sumUsd(v.rows, tiers) }]));
+  const tasks = new Map([...taskRows].map(([t, v]) => [t, { dispatches: v.dispatches, tokens: v.tokens, usd: sumUsd(v.rows, tiers), green: v.green, red: v.red }]));
+  const spend = sumUsd(allRows, tiers);
+  const decide = sumUsd(orchRows, tiers);
+  const doSum = sumUsd(nonOrchRows, tiers);
 
   series.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
 
@@ -261,7 +237,10 @@ function aggregate(projects, ladder) {
   const orchestratorSessions = [...orchBySession.values()]
     .map((pts) => pts.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts))));
 
-  return { totals, byModel, byTier, byTask, verdict, series, perProject, orchestratorSessions };
+  return {
+    totals, rows: totals.dispatches, malformed, roles, spend, decide, do: doSum,
+    byModel, doerTiers, tasks, verdict, series, perProject, orchestratorSessions,
+  };
 }
 
 // --- rendering --------------------------------------------------------------
@@ -388,8 +367,17 @@ function bars(items, { max } = {}) {
 }
 
 function render(agg, meta) {
-  const { totals, byModel, byTier, byTask, verdict, series, perProject, orchestratorSessions } = agg;
-  const decideDo = totals.doUsd > 0 ? (totals.decideUsd / totals.doUsd).toFixed(2) + ' : 1' : 'n/a';
+  const { totals, byModel, doerTiers: byTier, tasks: byTask, verdict, series, perProject, orchestratorSessions, spend, decide } = agg;
+  const doS = agg.do;
+  let decideDo;
+  if (agg.roles.orchestrator === 0) decideDo = 'n/a';
+  else if (decide.unpriced + doS.unpriced > 0) decideDo = 'withheld';
+  else if (doS.high <= 0 || doS.low <= 0) decideDo = 'n/a';
+  else {
+    const lo = (decide.low / doS.high).toFixed(2);
+    const hi = (decide.high / doS.low).toFixed(2);
+    decideDo = lo === hi ? `${lo} : 1` : `${lo}–${hi} : 1`;
+  }
   const triesPerGreen = verdict.green > 0 ? (verdict.annotated / verdict.green).toFixed(2) : 'n/a';
   const lowShare = totals.doerDispatches > 0
     ? ((100 * (byTier.get('LOW')?.dispatches || 0)) / totals.doerDispatches).toFixed(0) + '%'
@@ -399,8 +387,8 @@ function render(agg, meta) {
     .filter((t) => byTier.has(t))
     .map((t) => ({ label: t, value: byTier.get(t).dispatches, color: tierColor(t) }));
 
-  const modelRows = [...byModel.entries()].sort((a, b) => b[1].usd - a[1].usd);
-  const taskRows = [...byTask.entries()].sort((a, b) => b[1].usd - a[1].usd);
+  const modelRows = [...byModel.entries()].sort((a, b) => b[1].usd.high - a[1].usd.high);
+  const taskRows = [...byTask.entries()].sort((a, b) => b[1].usd.high - a[1].usd.high);
   const causeBars = [...verdict.causes.entries()].sort((a, b) => b[1] - a[1])
     .map(([c, n]) => ({ label: c, value: n, sub: n, color: '#f85149' }));
 
@@ -456,7 +444,7 @@ function render(agg, meta) {
 </header>
 <main>
   <div class="kpis">
-    ${kpi('total spend', usd(totals.usd, totals.usdKnown), 'decide + do')}
+    ${kpi('total spend', fmtUsd(spend), 'decide + do')}
     ${kpi('decide : do', decideDo, 'orchestrator vs workers')}
     ${kpi('tokens', num(totals.tokens))}
     ${kpi('LOW-share', lowShare, 'cheapest rung, doer band')}
@@ -477,21 +465,21 @@ function render(agg, meta) {
       : '<p class="muted">No verdicts annotated yet. <code>ledger.mjs annotate</code> to record judge truth.</p>')}
   </div>
 
-  ${card('spend by model', `<table><thead><tr><th>model</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">est_usd</th></tr></thead><tbody>${
-    modelRows.map(([m, v]) => `<tr><td>${esc(m)}</td><td class="r">${num(v.dispatches)}</td><td class="r">${num(v.tokens)}</td><td class="r">${usd(v.usd, v.usdKnown)}</td></tr>`).join('')
+  ${card('spend by model', `<table><thead><tr><th>model</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">usd</th></tr></thead><tbody>${
+    modelRows.map(([m, v]) => `<tr><td>${esc(m)}</td><td class="r">${num(v.dispatches)}</td><td class="r">${num(v.tokens)}</td><td class="r">${esc(fmtUsd(v.usd))}</td></tr>`).join('')
   }</tbody></table>`)}
 
   ${card('spend by task — the "do" band', taskRows.length
-    ? `<table><thead><tr><th>task / slice</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">est_usd</th><th class="r">verdict</th></tr></thead><tbody>${
-      taskRows.map(([t, v]) => `<tr><td>${esc(t)}</td><td class="r">${num(v.dispatches)}</td><td class="r">${num(v.tokens)}</td><td class="r">${usd(v.usd)}</td><td class="r">${v.green ? `<span class="pill g">${v.green}✓</span> ` : ''}${v.red ? `<span class="pill r">${v.red}✗</span>` : ''}${!v.green && !v.red ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')
+    ? `<table><thead><tr><th>task / slice</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">usd</th><th class="r">verdict</th></tr></thead><tbody>${
+      taskRows.map(([t, v]) => `<tr><td>${esc(t)}</td><td class="r">${num(v.dispatches)}</td><td class="r">${num(v.tokens)}</td><td class="r">${esc(fmtUsd(v.usd))}</td><td class="r">${v.green ? `<span class="pill g">${v.green}✓</span> ` : ''}${v.red ? `<span class="pill r">${v.red}✗</span>` : ''}${!v.green && !v.red ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')
     }</tbody></table>`
     : '<p class="muted">No tasked doer dispatches yet.</p>')}
 
-  ${card('by project', `<table><thead><tr><th>project</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">est_usd</th><th class="r">verdicts</th></tr></thead><tbody>${
-    perProject.map((p) => `<tr><td>${esc(p.project)}</td><td class="r">${num(p.dispatches)}</td><td class="r">${num(p.tokens)}</td><td class="r">${usd(p.usd, p.usdKnown)}</td><td class="r">${p.green ? `<span class="pill g">${p.green}✓</span> ` : ''}${p.red ? `<span class="pill r">${p.red}✗</span>` : ''}${!p.green && !p.red ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')
+  ${card('by project', `<table><thead><tr><th>project</th><th class="r">dispatches</th><th class="r">tokens</th><th class="r">usd</th><th class="r">verdicts</th></tr></thead><tbody>${
+    perProject.map((p) => `<tr><td>${esc(p.project)}</td><td class="r">${num(p.dispatches)}</td><td class="r">${num(p.tokens)}</td><td class="r">${esc(fmtUsd(p.usd))}</td><td class="r">${p.green ? `<span class="pill g">${p.green}✓</span> ` : ''}${p.red ? `<span class="pill r">${p.red}✗</span>` : ''}${!p.green && !p.red ? '<span class="muted">—</span>' : ''}</td></tr>`).join('')
   }</tbody></table>`)}
 
-  <p class="muted" style="font-size:12px;margin-top:24px">Costs are estimates from the ledger's per-row <code>est_usd</code> (usage × tiers.json price). Reconcile against <code>/cost</code> for the ground-truth session figure.</p>
+  <p class="muted" style="font-size:12px;margin-top:24px">Costs are estimates priced at read time (usage × tiers.json price); stored <code>est_usd</code> is ignored. Reconcile against <code>/cost</code> for the ground-truth session figure.</p>
 </main>
 </body></html>`;
 }
@@ -499,7 +487,7 @@ function render(agg, meta) {
 // --- main -------------------------------------------------------------------
 
 const args = parseArgs(process.argv.slice(2));
-const ladder = loadLadder(args);
+const tiers = loadTiers(args);
 
 let projects;
 let scope;
@@ -518,13 +506,23 @@ if (args.file) {
   scope = `aggregated under ${root}`;
 }
 
-const agg = aggregate(projects, ladder);
-const html = render(agg, { scope, now: new Date().toISOString() });
+const agg = aggregate(projects, tiers);
+let body;
+if (args.json) {
+  const result = {
+    projects: projects.length, rows: agg.rows, malformed: agg.malformed, roles: agg.roles,
+    spend: agg.spend, decide: agg.decide, do: agg.do,
+    doerTiers: Object.fromEntries(agg.doerTiers), tasks: Object.fromEntries(agg.tasks),
+  };
+  body = JSON.stringify(result, null, 2);
+} else {
+  body = render(agg, { scope, now: new Date().toISOString() });
+}
 
 if (args.out) {
   const out = path.resolve(args.out);
-  fs.writeFileSync(out, html);
-  process.stderr.write(`dashboard: wrote ${out} (${projects.length} project${projects.length === 1 ? '' : 's'}, ${agg.totals.dispatches} dispatches)\n`);
+  fs.writeFileSync(out, body);
+  process.stderr.write(`dashboard: wrote ${out} (${projects.length} project${projects.length === 1 ? '' : 's'}, ${agg.rows} dispatches)\n`);
 } else {
-  process.stdout.write(html);
+  process.stdout.write(body);
 }

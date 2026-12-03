@@ -368,6 +368,16 @@ reading of this repo's history from 20% top-tier tokens to **87%** — the gap w
 covered by tests; what it has not yet had is a delegated session run end to end
 with it armed, which is the measurement that says whether it moves the ratio.
 
+Plugin 0.6.0 made the board's **proportions** trustworthy
+([specs/cost-ledger.spec.md](specs/cost-ledger.spec.md)). Rows are now priced when
+the board is read, from one pricing core, so a price fix re-prices all history;
+the earlier token shares above summed cheap cache reads with fresh tokens, and
+stored prices had gone stale. Re-read in dollars on the same ledger: the top tier
+is **91–93% of spend** (the range is rows that predate the 1-hour cache-write
+split), decide:do is **10.1–13.5 : 1** (previously printed as 9.46 : 1 with 58M
+orchestrator tokens silently unpriced), and research subagents no longer count as
+doer dispatches.
+
 Current frontier (Leg 8): the kick-back loop's **production wiring** is built and
 green offline; what remains are three small, owner-gated live runs — re-confirming
 the live escalation→re-author drain, an E4 re-run that scores the decimal-hours

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { priceForModel, messageUsd } from '../scripts/pricing.mjs';
+import { rowUsd } from '../scripts/cost-core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tiers = JSON.parse(fs.readFileSync(path.resolve(here, '..', 'tiers.json'), 'utf8'));
@@ -94,6 +95,19 @@ test('tiers.json carries the 2026-10 price sheet for every model id seen in use'
   assert.deepEqual([h.prompt_tokens, h.input, h.output, h.cache_read, h.cache_write, h.cache_write_1h], [100000, 0.5, 2.5, 0.05, 0.625, 1]);
 });
 
+test('cost-ledger AC12: 5.2 models priced; fast_multiplier 2 on exactly the fast-mode models', () => {
+  const pr = tiers.pricing;
+  for (const id of ['claude-fable-5-2', 'claude-mythos-5-2']) {
+    const p = priceForModel(pr, id);
+    assert.ok(p, `no price for ${id}`);
+    assert.deepEqual([p.input, p.output, p.cache_read, p.cache_write, p.cache_write_1h], [8, 40, 0.2, 10, 16], id);
+  }
+  const fast = Object.entries(pr).filter(([k, v]) => !k.startsWith('$') && v && v.fast_multiplier !== undefined);
+  assert.deepEqual(fast.map(([k]) => k).sort(), ['fable-5-2', 'mythos-5-2', 'opus-5', 'opus-5-5']);
+  for (const [k, v] of fast) assert.equal(v.fast_multiplier, 2, k);
+  assert.equal(tiers.web_search_usd_per_request, 0.01);
+});
+
 function runMeter(script, transcriptName, payloadExtra, lines) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warboss-pricing-'));
   const transcript = path.join(dir, transcriptName);
@@ -131,5 +145,23 @@ for (const [script, name, extra] of [
     assert.equal(r.est_usd, expectUsd);
     assert.equal(r.cache_creation, 50000);
     assert.equal(r.cache_creation_1h, 50000);
+  });
+
+  test(`cost-ledger AC14: ${script} writes buckets + web searches, and est_usd equals read-time rowUsd`, () => {
+    const fastMsg = { message: { id: 'f1', role: 'assistant', model: 'claude-opus-5-5', usage: {
+      input_tokens: 1000, output_tokens: 1000, speed: 'fast', server_tool_use: { web_search_requests: 2 } } } };
+    const rows = runMeter(script, name, extra, [msg('m1', small), msg('m2', large), fastMsg]);
+    const h = rows.find((r) => r.model === 'claude-haiku-5-5');
+    const o = rows.find((r) => r.model === 'claude-opus-5-5');
+    assert.deepEqual(h.buckets, {
+      above: { input: 0, output: 1000, cache_read: 100000, cache_creation: 50000, cache_creation_1h: 50000 },
+    });
+    assert.deepEqual(o.buckets, {
+      fast: { input: 1000, output: 1000, cache_read: 0, cache_creation: 0, cache_creation_1h: 0 },
+    });
+    assert.equal(o.web_search_requests, 2);
+    // fast 1000*8 + 1000*40 = 48000 -> 0.048, + 2 searches 0.02
+    assert.equal(o.est_usd, 0.068);
+    for (const r of [h, o]) assert.equal(r.est_usd, Number(rowUsd(r, tiers).low.toFixed(6)), r.model);
   });
 }
