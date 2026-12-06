@@ -12,9 +12,9 @@ import type { ModelSpec } from "./models.ts";
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
-  /** Cache reads, if any. Billed at ~0.1x input; folded into cost below. */
+  /** Cache reads, if any. Billed at the model's cache rate (default 0.1x / 1.25x input); folded into cost below. */
   cacheReadInputTokens?: number;
-  /** Cache writes, if any. Billed at ~1.25x input; folded into cost below. */
+  /** Cache writes, if any. Billed at the model's cache rate (default 0.1x / 1.25x input); folded into cost below. */
   cacheCreationInputTokens?: number;
 }
 
@@ -29,9 +29,9 @@ export interface CostBreakdown {
   readonly inputCost: number;
   /** Output tokens × output rate. */
   readonly outputCost: number;
-  /** Cache-read tokens × input rate × 0.1. */
+  /** Cache-read tokens × model's cache-read rate (default 0.1x input). */
   readonly cacheReadCost: number;
-  /** Cache-write tokens × input rate × 1.25. */
+  /** Cache-write tokens × model's cache-write rate (default 1.25x input). */
   readonly cacheWriteCost: number;
   /** Sum of the four components. Equals `costOf`. */
   readonly totalCost: number;
@@ -70,8 +70,14 @@ export function costBreakdown(model: ModelSpec, usage: Usage): CostBreakdown {
   const inM = model.inputPerMTok / 1_000_000;
   const outM = model.outputPerMTok / 1_000_000;
   const inputCost = usage.inputTokens * inM;
-  const cacheReadCost = (usage.cacheReadInputTokens ?? 0) * inM * 0.1;
-  const cacheWriteCost = (usage.cacheCreationInputTokens ?? 0) * inM * 1.25;
+  const cacheReadCost =
+    ((usage.cacheReadInputTokens ?? 0) *
+      (model.cacheReadPerMTok ?? model.inputPerMTok * 0.1)) /
+    1_000_000;
+  const cacheWriteCost =
+    ((usage.cacheCreationInputTokens ?? 0) *
+      (model.cacheWritePerMTok ?? model.inputPerMTok * 1.25)) /
+    1_000_000;
   const outputCost = usage.outputTokens * outM;
   return {
     inputCost,

@@ -83,10 +83,14 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
   the meter already reads.
 - **Grunt calls send no `cache_control`** (`src/agent.ts:104`). One top-level field; small win (haiku, short
   prompts, parallel probes miss anyway).
-- **Stream-split double count** (`src/hooks/cost-from-transcript.ts:119`, core F4). Two transcript records sharing
-  one `requestId` across hook runs may be billed twice. Unconfirmed.
-- **Backfill `est_usd: null` rows** in `.warboss-horde/ledger.jsonl`. About 57.8M `claude-fable-5` tokens are
-  unpriced, so the board's dollar total and decide:do ratio understate the decide band.
+- **Stream-split double count** (`src/hooks/cost-from-transcript.ts:119`, core F4) — moot for live metering since
+  2026-12-03: the project hook that ran it is unwired (cost-ledger D10). Delete `src/hooks/record-cost.ts` and
+  `cost-from-transcript.ts` with their tests, or keep them as a library; undecided.
+- **Reconcile the ledger against `/cost`** for one real session (cost-ledger scoreboard): ledger total within ~2% of
+  `/cost`. Needs the owner to read `/cost` at session end.
+- **Re-meter legacy rows from transcripts** (optional). 59 rows in `.warboss-horde/archive/2026-12-03-ledger.jsonl`
+  predate the 1h cache-write split and show as a range; the transcripts under `~/.claude/projects/` can settle them
+  exactly while they still exist. The live ledger was rotated 2026-12-03, so fresh rows are unaffected.
 - **Rescore past E1b / E2 verdicts** under the corrected `meanCostPerGreenSession` (total cost / green count).
   Offline, from stored `reports/` artifacts. Unknown whether any verdict flips.
 - **Untested acceptance criteria** (drift F1, F2): membrane-core AC21, AC22 and readiness-gate AC21 have no test.
@@ -108,6 +112,11 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
   Decide whether these two files replace that rule here.
 
 ## Done
+
+- 2026-12-03 — Cost ledger proportions (`specs/cost-ledger.spec.md`, branch `fix/cost-ledger`): one pricing core,
+  read-time pricing (replaces the `est_usd: null` backfill item), non-doer subagents out of the doer band, dollars
+  lead, partial totals withhold ratios, fast mode / web search / 5.2 prices, derived manual blend, harness cache
+  rates pinned to `tiers.json`, project record-cost hook unwired.
 
 - 2026-10-21 — Ledger root walks up from the starting cwd to the nearest `.warboss-horde/` owner, bounded by the
   git root (plugin F8). Stray plugin ledgers parked in `.warboss-horde/out/stray-ledgers/`. A stray

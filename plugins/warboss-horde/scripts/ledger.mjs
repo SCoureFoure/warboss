@@ -35,6 +35,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 import { ownerDir } from './ledger-path.mjs';
+import {
+  rowUsd, roleOf, tierOf, parseLedgerText, sumUsd, fmtUsd, blendedUsdPerM,
+} from './cost-core.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
@@ -62,64 +65,18 @@ function verdictsPath(args) {
   return path.resolve(path.dirname(ledgerPath(args)), 'verdicts.jsonl');
 }
 
-function loadPrices(args) {
+function loadTiers(args) {
   const tiersPath = args.tiers
     ? path.resolve(args.tiers)
     : path.resolve(__dirname, '..', 'tiers.json');
   try {
-    const cfg = JSON.parse(fs.readFileSync(tiersPath, 'utf8'));
-    return cfg.prices && typeof cfg.prices === 'object' ? cfg.prices : {};
+    return JSON.parse(fs.readFileSync(tiersPath, 'utf8')) || {};
   } catch {
     return {};
   }
 }
 
-function loadLadder(args) {
-  const tiersPath = args.tiers
-    ? path.resolve(args.tiers)
-    : path.resolve(__dirname, '..', 'tiers.json');
-  try {
-    const cfg = JSON.parse(fs.readFileSync(tiersPath, 'utf8'));
-    return Array.isArray(cfg.ladder) ? cfg.ladder : [];
-  } catch {
-    return [];
-  }
-}
-
-// Map a model id/alias to its ladder tier. Substring either way, with a
-// class-word fallback so an alias rung ('sonnet') still resolves a full id.
-function tierForModel(ladder, model) {
-  if (!Array.isArray(ladder) || !model) return null;
-  const m = String(model).toLowerCase();
-  // A rung's optional `match` lists every model id that serves that entropy
-  // band. The top rung needs it: an orchestrator you drive as opus one session
-  // and fable the next is one rung, not two, and a model missing from the
-  // ladder is counted `untiered` — it escapes the thesis accounting fail-open.
-  const names = (rung) => [rung && rung.model, ...(Array.isArray(rung && rung.match) ? rung.match : [])]
-    .map((n) => String(n || '').toLowerCase())
-    .filter(Boolean);
-  for (const rung of ladder) {
-    if (names(rung).some((lm) => m.includes(lm) || lm.includes(m))) return rung.tier || null;
-  }
-  for (const word of ['haiku', 'sonnet', 'fable', 'opus']) {
-    if (!m.includes(word)) continue;
-    const rung = ladder.find((r) => names(r).some((lm) => lm.includes(word)));
-    if (rung) return rung.tier || null;
-  }
-  return null;
-}
-
-// A price entry is $/million-tokens (blended) or null to log tokens only.
-function priceFor(prices, model) {
-  const p = prices[model];
-  return typeof p === 'number' && p >= 0 ? p : null;
-}
-
-function estUsd(prices, model, tokens) {
-  const p = priceFor(prices, model);
-  if (p === null) return null;
-  return Number(((tokens / 1_000_000) * p).toFixed(6));
-}
+const ladderOf = (tiers) => (Array.isArray(tiers.ladder) ? tiers.ladder : []);
 
 function die(msg) {
   process.stderr.write(`ledger: ${msg}\n`);
@@ -142,11 +99,12 @@ function cmdAdd(args) {
     die('payload.tokens (non-negative number) is required');
   }
 
-  const prices = loadPrices(args);
+  const tiers = loadTiers(args);
+  const p = blendedUsdPerM(tiers, rec.model);
   const line = {
     ts: new Date().toISOString(),
     ...rec,
-    est_usd: estUsd(prices, rec.model, rec.tokens),
+    est_usd: p === null ? null : Number(((rec.tokens / 1e6) * p).toFixed(6)),
   };
 
   const file = ledgerPath(args);
@@ -181,8 +139,7 @@ function latestUnjudgedAgentId(args) {
       continue;
     }
     if (!r || !r.agent_id) continue;
-    if (r.agent_type === 'warboss-orchestrator') continue; // judge doers, not the orchestrator
-    if (String(r.agent_type || '').toLowerCase().includes('runner')) continue; // runner rows carry no verdict — 'latest' means the doer being judged
+    if (roleOf(r) !== 'doer') continue; // judge doers only — orchestrator, runner and other subagents carry no verdict
     if (judged.has(r.agent_id)) continue;
     candidates.push(r);
   }
@@ -253,9 +210,9 @@ function loadVerdicts(file) {
   return byId;
 }
 
-// Read the ledger, drop synthetic/placeholder rows, and dedup hook rows by
-// (agent_id, model). Shared by `summary` and `advise`. Dies (exit 1) on a
-// missing or empty ledger, same as `summary` always has.
+// Read the ledger via the shared core parser (drops synthetic rows, dedups hook
+// rows, counts malformed lines). Shared by `summary` and `advise`. Dies (exit 1)
+// on a missing or empty ledger.
 function loadRows(args) {
   const file = ledgerPath(args);
   let text;
@@ -264,211 +221,169 @@ function loadRows(args) {
   } catch {
     die(`no ledger at ${file}`);
   }
-
-  const allRows = text
-    .split('\n')
-    .filter((l) => l.trim().length > 0)
-    .map((l) => JSON.parse(l))
-    // Drop synthetic/placeholder-model rows (model like "<synthetic>"): older
-    // meters logged Claude Code's injected zero-usage messages as phantom,
-    // price-less dispatches that flagged the whole board "partial". Not real calls.
-    .filter((r) => !(r && typeof r.model === 'string' && r.model.startsWith('<')));
-  if (allRows.length === 0) die(`ledger empty at ${file}`);
-
-  // Dedup hook rows by (agent_id, model): a SubagentStop hook may fire more than
-  // once for the same dispatch, and an older meter re-summed a growing transcript
-  // each time. Keep the LAST line per (agent_id, model) so re-fires/snapshots are
-  // not summed together. Rows without an agent_id (manual `add`) are never merged.
-  const seen = new Map();
-  const rows = [];
-  for (const r of allRows) {
-    if (r && r.agent_id) {
-      const key = `${r.agent_id}::${r.model}`;
-      if (seen.has(key)) {
-        rows[seen.get(key)] = r; // replace earlier snapshot with the latest
-        continue;
-      }
-      seen.set(key, rows.length);
-    }
-    rows.push(r);
-  }
-  return rows;
+  const { rows, malformed } = parseLedgerText(text);
+  if (rows.length === 0) die(`ledger empty at ${file}`);
+  return { rows, malformed };
 }
+
+const malformedLine = (n) => `⚠ malformed lines skipped: ${n} — totals are partial\n`;
+
+// Order LOW, MID, HIGH, then anything else, then untiered.
+const TIER_ORDER = ['LOW', 'MID', 'HIGH'];
+const tierRank = (t) => {
+  if (t === 'untiered') return 100;
+  const i = TIER_ORDER.indexOf(t);
+  return i < 0 ? 99 : i;
+};
+const byTierOrder = (a, b) => tierRank(a) - tierRank(b);
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 function cmdSummary(args) {
   const file = ledgerPath(args);
-  const rows = loadRows(args);
-
-  const ladder = loadLadder(args);
-  const isOrchestrator = (r) => r.agent_type === 'warboss-orchestrator';
-  const isRunner = (r) => String(r.agent_type || '').toLowerCase().includes('runner');
-  const tierOf = (r) => r.tier || tierForModel(ladder, r.model) || 'untiered';
-
-  const byModel = new Map();
-  let totTok = 0;
-  let totUsd = 0;
-  let usdKnown = true;
-  for (const r of rows) {
-    const m = byModel.get(r.model) || { dispatches: 0, tokens: 0, usd: 0, usdKnown: true };
-    m.dispatches += 1;
-    m.tokens += r.tokens || 0;
-    if (typeof r.est_usd === 'number') m.usd += r.est_usd;
-    else m.usdKnown = false;
-    byModel.set(r.model, m);
-    totTok += r.tokens || 0;
-    if (typeof r.est_usd === 'number') totUsd += r.est_usd;
-    else usdKnown = false;
-  }
+  const { rows, malformed } = loadRows(args);
+  const tiers = loadTiers(args);
+  const ladder = ladderOf(tiers);
+  const S = (rs) => sumUsd(rs, tiers);
+  const tierFor = (r) => tierOf(r, ladder);
 
   const pad = (s, n) => String(s).padEnd(n);
   const padl = (s, n) => String(s).padStart(n);
-  const dollars = (v, known) => (known ? `$${v.toFixed(4)}` : `~$${v.toFixed(4)}`);
+  const out = (s) => process.stdout.write(s);
 
-  process.stdout.write(`warboss-horde ledger — ${file}\n`);
-  process.stdout.write(`${rows.length} dispatches\n\n`);
-  process.stdout.write(`${pad('model', 26)}${padl('dispatches', 12)}${padl('tokens', 14)}${padl('shadow_usd', 14)}\n`);
-  for (const [model, m] of byModel) {
-    const usd = m.usdKnown ? `$${m.usd.toFixed(4)}` : 'partial';
-    process.stdout.write(`${pad(model, 26)}${padl(m.dispatches, 12)}${padl(m.tokens, 14)}${padl(usd, 14)}\n`);
+  out(`warboss-horde ledger — ${file}\n`);
+  out(`${rows.length} rows\n`);
+  if (malformed > 0) out(malformedLine(malformed));
+
+  // --- Spend by model ---------------------------------------------------------
+  const byModel = new Map();
+  for (const r of rows) {
+    if (!byModel.has(r.model)) byModel.set(r.model, []);
+    byModel.get(r.model).push(r);
   }
-  const gUsd = usdKnown ? `$${totUsd.toFixed(4)}` : `~$${totUsd.toFixed(4)} (partial)`;
-  process.stdout.write(`${pad('TOTAL', 26)}${padl(rows.length, 12)}${padl(totTok, 14)}${padl(gUsd, 14)}\n`);
-  process.stdout.write(
-    'shadow_usd = API-equivalent price (a value-weighted yardstick, opportunity cost).\n' +
-    '  NOT cash on a Max/Pro subscription — there the real cost is TOKENS vs quota (below).\n' +
-    '  It only becomes money you pay if the call hits the pay-as-you-go API.\n'
+  const fresh = (rs) => rs.reduce(
+    (s, r) => s + (typeof r.input === 'number' ? num(r.input) + num(r.output) + num(r.cache_creation) : num(r.tokens)),
+    0
+  );
+  const cacheRead = (rs) => rs.reduce((s, r) => s + num(r.cache_read), 0);
+  const modelLine = (label, rs) =>
+    `${pad(label, 26)}${padl(rs.length, 6)}${padl(fresh(rs), 14)}${padl(cacheRead(rs), 16)}  ${fmtUsd(S(rs))}\n`;
+
+  out('\nspend by model (API-equivalent $, priced now from tiers.json)\n');
+  out(`${pad('model', 26)}${padl('rows', 6)}${padl('fresh_tok', 14)}${padl('cache_read_tok', 16)}  usd\n`);
+  for (const [model, rs] of byModel) out(modelLine(model, rs));
+  out(modelLine('TOTAL', rows));
+  const all = S(rows);
+  if (all.approx > 0) out(`≈ ${all.approx} row(s) predate the 1h cache-write split; shown as a 5m–1h range.\n`);
+  if (all.blended > 0) out(`~ ${all.blended} row(s) priced with the manual blend (tiers.json blend).\n`);
+  if (all.unpriced > 0) {
+    const models = [];
+    for (const r of rows) {
+      if (rowUsd(r, tiers).kind === 'unpriced' && !models.includes(r.model)) models.push(r.model);
+    }
+    out(`⚠ ${all.unpriced} row(s) unpriced — no tiers.json price for: ${models.join(', ')}\n`);
+  }
+  out(
+    '$ is API-equivalent list price, not subscription cash. fresh = input + output + cache writes; ' +
+    'cache_read is billed at 2.5–10% of the input rate.\n'
   );
 
-  // --- Tokens by tier (the REAL cost on a subscription: quota, not cash) -------
-  // On Max/Pro the terminal never bills per token — shadow_usd is notional. The
-  // scarce resource is tokens against plan quota + rate limits, and the scarcest
-  // slice is the top (opus/HIGH) tier. So report tokens by tier straight, and call
-  // out how much scarce-tier work the horde pushed DOWN to cheaper tiers.
-  const tierTokens = new Map();
+  // --- Spend by tier ----------------------------------------------------------
+  const rowsByTier = new Map();
   for (const r of rows) {
-    const t = tierOf(r);
-    tierTokens.set(t, (tierTokens.get(t) || 0) + (r.tokens || 0));
+    const t = tierFor(r);
+    if (!rowsByTier.has(t)) rowsByTier.set(t, []);
+    rowsByTier.get(t).push(r);
   }
-  {
-    const order = ['LOW', 'MID', 'HIGH'];
-    const tiers = [...tierTokens.keys()].sort((a, b) => {
-      const ia = order.indexOf(a), ib = order.indexOf(b);
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-    });
-    process.stdout.write('\ntokens by tier (subscription cost — quota vs plan limits, not $)\n');
-    process.stdout.write(`${pad('tier', 12)}${padl('tokens', 14)}${padl('tok%', 8)}\n`);
-    for (const t of tiers) {
-      const tok = tierTokens.get(t);
-      const pct = totTok > 0 ? `${((100 * tok) / totTok).toFixed(0)}%` : '—';
-      process.stdout.write(`${pad(t, 12)}${padl(tok, 14)}${padl(pct, 8)}\n`);
-    }
-    const high = tierTokens.get('HIGH') || 0;
-    process.stdout.write(
-      `HIGH (scarce-tier) tokens: ${high} — ${totTok > 0 ? ((100 * high) / totTok).toFixed(0) : 0}% of all tokens.\n`
-    );
-    const untieredTok = tierTokens.get('untiered') || 0;
-    if (untieredTok > 0) {
-      const untieredModels = [];
-      for (const r of rows) {
-        if (tierOf(r) === 'untiered' && !untieredModels.includes(r.model)) untieredModels.push(r.model);
-      }
-      const pct = totTok > 0 ? ((100 * untieredTok) / totTok).toFixed(0) : 0;
-      process.stdout.write(
-        `⚠ untiered tokens: ${untieredTok} (${pct}%) — model(s) not on tiers.json ladder: ${untieredModels.join(', ')}. They escape thesis accounting (fail-open); add each as a rung.\n`
-      );
-    }
+  const shareBounds = (tRows) => {
+    const T = S(tRows);
+    const lod = T.low + (all.high - T.high);
+    const hid = T.high + (all.low - T.low);
+    return { lo: lod === 0 ? 0 : T.low / lod, hi: hid === 0 ? 0 : T.high / hid };
+  };
+  const pct = ({ lo, hi }) => {
+    const a = (100 * lo).toFixed(0);
+    const b = (100 * hi).toFixed(0);
+    return a === b ? `${a}%` : `${a}–${b}%`;
+  };
+  const tierNames = [...rowsByTier.keys()].sort(byTierOrder);
+
+  out('\nspend by tier (all rows)\n');
+  out(`${pad('tier', 12)}${padl('$%', 8)}  usd\n`);
+  for (const t of tierNames) {
+    const tRows = rowsByTier.get(t);
+    out(`${pad(t, 12)}${padl(pct(shareBounds(tRows)), 8)}  ${fmtUsd(S(tRows))}\n`);
+  }
+  const highRows = rowsByTier.get('HIGH');
+  out(`HIGH share of spend: ${highRows ? pct(shareBounds(highRows)) : '0%'}\n`);
+  const untieredRows = rowsByTier.get('untiered');
+  if (untieredRows) {
+    const models = [...new Set(untieredRows.map((r) => r.model))];
+    out(`⚠ untiered: ${models.join(', ')} — not on the tiers.json ladder; add each as a rung.\n`);
   }
 
-  // --- Tier split (the thesis check: is the cheapest rung doing the work?) -----
-  // The 'do' band = dispatched workers; the 'decide' band = the orchestrator.
-  // The thesis is about the do band, so LOW-share is computed over doer rows only.
-  // Runner rows (mechanical check execution) are do-band spend but not thesis
-  // dispatches — they'd inflate LOW-share without any authored contract behind
-  // them, so they get their own line below instead.
-  const doerRows = rows.filter((r) => !isOrchestrator(r) && !isRunner(r));
-  const byTier = new Map();
-  for (const r of doerRows) {
-    const t = tierOf(r);
-    const m = byTier.get(t) || { dispatches: 0, usd: 0, usdKnown: true };
-    m.dispatches += 1;
-    if (typeof r.est_usd === 'number') m.usd += r.est_usd;
-    else m.usdKnown = false;
-    byTier.set(t, m);
-  }
+  // --- Doer band (the thesis check: is the cheapest rung doing the work?) -----
+  const doerRows = rows.filter((r) => roleOf(r) === 'doer');
+  const runnerRows = rows.filter((r) => roleOf(r) === 'runner');
+  const otherRows = rows.filter((r) => roleOf(r) === 'other');
+  const orchRows = rows.filter((r) => roleOf(r) === 'orchestrator');
+
   if (doerRows.length > 0) {
-    process.stdout.write('\ntier split (doer dispatches — the "do" band)\n');
-    process.stdout.write(`${pad('tier', 12)}${padl('dispatches', 12)}${padl('disp%', 8)}${padl('shadow_usd', 12)}\n`);
-    // Order LOW, MID, HIGH, then anything else, then untiered.
-    const order = ['LOW', 'MID', 'HIGH'];
-    const tiers = [...byTier.keys()].sort((a, b) => {
-      const ia = order.indexOf(a), ib = order.indexOf(b);
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-    });
-    for (const t of tiers) {
-      const m = byTier.get(t);
-      const pct = `${((100 * m.dispatches) / doerRows.length).toFixed(0)}%`;
-      const usd = m.usdKnown ? `$${m.usd.toFixed(4)}` : 'partial';
-      process.stdout.write(`${pad(t, 12)}${padl(m.dispatches, 12)}${padl(pct, 8)}${padl(usd, 12)}\n`);
+    const doerByTier = new Map();
+    for (const r of doerRows) {
+      const t = tierFor(r);
+      if (!doerByTier.has(t)) doerByTier.set(t, []);
+      doerByTier.get(t).push(r);
     }
-    const low = byTier.get('LOW');
-    const lowShare = low ? (100 * low.dispatches) / doerRows.length : 0;
-    process.stdout.write(`LOW-share: ${lowShare.toFixed(0)}% of doer dispatches`);
-    process.stdout.write(lowShare < 25 ? '  ⚠ ladder under-exploited — author entropy further down\n' : '\n');
-    // The actual subscription win: do-band work ran on cheap tiers, so those
-    // tokens never touched the scarce top tier. Framed as tokens, not dollars.
-    const doTok = doerRows.reduce((s, r) => s + (r.tokens || 0), 0);
-    process.stdout.write(
-      `offload: ${doTok} do-band tokens ran below the top tier — scarce-tier (opus) quota the horde did NOT spend.\n`
-    );
+    out('\ntier split (doer dispatches — the "do" band)\n');
+    out(`${pad('tier', 12)}${padl('dispatches', 12)}${padl('disp%', 8)}  usd\n`);
+    for (const t of [...doerByTier.keys()].sort(byTierOrder)) {
+      const tRows = doerByTier.get(t);
+      const share = `${((100 * tRows.length) / doerRows.length).toFixed(0)}%`;
+      out(`${pad(t, 12)}${padl(tRows.length, 12)}${padl(share, 8)}  ${fmtUsd(S(tRows))}\n`);
+    }
+    const low = doerByTier.get('LOW');
+    const lowShare = low ? (100 * low.length) / doerRows.length : 0;
+    out(`LOW-share: ${lowShare.toFixed(0)}% of doer dispatches`);
+    out(lowShare < 25 ? '  ⚠ ladder under-exploited — author entropy further down\n' : '\n');
   }
-
-  // --- Runner band (mechanical checks run outside the orchestrator's context) --
-  const runnerRows = rows.filter(isRunner);
   if (runnerRows.length > 0) {
-    let rTok = 0, rUsd = 0, rKnown = true;
-    for (const r of runnerRows) {
-      rTok += r.tokens || 0;
-      if (typeof r.est_usd === 'number') rUsd += r.est_usd;
-      else rKnown = false;
-    }
-    process.stdout.write(
-      `\nrunner band (verify/ops execution): ${runnerRows.length} dispatches, ${rTok} tokens, ${dollars(rUsd, rKnown)}\n` +
-      '  each of these is a check that did NOT replay the orchestrator transcript.\n'
-    );
+    out(`runner band (verify/ops execution): ${runnerRows.length} dispatches, ${fmtUsd(S(runnerRows))}\n`);
+  }
+  if (otherRows.length > 0) {
+    const types = [...new Set(otherRows.map((r) => r.agent_type))].sort().join(', ');
+    out(`other subagents: ${otherRows.length} dispatches, ${fmtUsd(S(otherRows))} (${types}) — not counted as doers\n`);
   }
 
   // --- Decide : Do ratio (both bands of correctness-per-dollar) ---------------
   const verdicts = loadVerdicts(verdictsPath(args));
-  let decideUsd = 0, doUsd = 0;
-  let decideKnown = true, doKnown = true;
-  let sawOrchestrator = false;
-  for (const r of rows) {
-    const v = typeof r.est_usd === 'number' ? r.est_usd : null;
-    if (isOrchestrator(r)) {
-      sawOrchestrator = true;
-      if (v === null) decideKnown = false; else decideUsd += v;
+  const D = S(orchRows);
+  const Do = S(rows.filter((r) => roleOf(r) !== 'orchestrator'));
+  out('\ndecide : do (API-equivalent $)\n');
+  out(`  decide (orchestrator): ${fmtUsd(D)}\n`);
+  out(
+    `  do: doer ${fmtUsd(S(doerRows))} + runner ${fmtUsd(S(runnerRows))} + other ${fmtUsd(S(otherRows))} = ${fmtUsd(Do)}\n`
+  );
+  if (orchRows.length === 0) {
+    out('  ⚠ no orchestrator rows — decide cost uncaptured (run with the Stop meter wired). Use /cost for the whole-session figure.\n');
+  } else if (D.unpriced + Do.unpriced > 0) {
+    out(`  ratio decide:do withheld — ${D.unpriced + Do.unpriced} unpriced row(s) (decide ${D.unpriced}, do ${Do.unpriced})\n`);
+  } else if (Do.low > 0) {
+    const lo = (D.low / Do.high).toFixed(2);
+    const hi = (D.high / Do.low).toFixed(2);
+    out(`  ratio decide:do = ${lo === hi ? lo : `${lo}–${hi}`} : 1\n`);
+  }
+  const greens = doerRows.filter((r) => {
+    const v = verdicts.get(r.agent_id);
+    return v && v.verdict === 'green';
+  }).length;
+  if (orchRows.length > 0 && greens > 0) {
+    if (D.unpriced > 0) {
+      out(`  decide $ per green slice: withheld — decide side has ${D.unpriced} unpriced row(s)\n`);
     } else {
-      if (v === null) doKnown = false; else doUsd += v;
-    }
-  }
-  process.stdout.write('\ndecide : do spend (shadow_usd — value-weighted, not subscription cash)\n');
-  process.stdout.write(`  decide (orchestrator): ${dollars(decideUsd, decideKnown)}\n`);
-  process.stdout.write(`  do     (workers)     : ${dollars(doUsd, doKnown)}\n`);
-  if (!sawOrchestrator) {
-    process.stdout.write('  ⚠ no orchestrator rows — decide cost uncaptured (run with the Stop meter wired). Use /cost for the whole-session figure.\n');
-  } else if (doUsd > 0) {
-    process.stdout.write(`  ratio decide:do = ${(decideUsd / doUsd).toFixed(2)} : 1\n`);
-  }
-  if (sawOrchestrator) {
-    const decideTok = rows.filter(isOrchestrator).reduce((s, r) => s + (r.tokens || 0), 0);
-    const greens = doerRows.filter((r) => {
-      const v = verdicts.get(r.agent_id);
-      return v && v.verdict === 'green';
-    }).length;
-    if (greens > 0) {
-      const ratio = Math.round(decideTok / greens);
-      process.stdout.write(
-        `  decide productivity: ${decideTok} decide-tokens / ${greens} green slices = ${ratio} decide-tok per green (lower = leaner authoring)\n`
+      out(
+        `  decide $ per green slice: ${fmtUsd(D)} / ${greens} greens = ` +
+        `${fmtUsd({ low: D.low / greens, high: D.high / greens, unpriced: 0 })}\n`
       );
     }
   }
@@ -488,14 +403,14 @@ function cmdSummary(args) {
         causes.set(c, (causes.get(c) || 0) + 1);
       }
     }
-    process.stdout.write('\nverdict board (annotated doer dispatches)\n');
-    process.stdout.write(`  annotated: ${annotated}/${doerRows.length}   green: ${green}   red: ${red}\n`);
+    out('\nverdict board (annotated doer dispatches)\n');
+    out(`  annotated: ${annotated}/${doerRows.length}   green: ${green}   red: ${red}\n`);
     if (green > 0) {
-      process.stdout.write(`  tries-per-green: ${(annotated / green).toFixed(2)}\n`);
+      out(`  tries-per-green: ${(annotated / green).toFixed(2)}\n`);
     }
     if (causes.size > 0) {
       const hist = [...causes.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c}=${n}`).join('  ');
-      process.stdout.write(`  red causes: ${hist}\n`);
+      out(`  red causes: ${hist}\n`);
     }
   }
 }
@@ -506,13 +421,11 @@ const MIN_GREENS = 3;
 
 function cmdAdvise(args) {
   const file = ledgerPath(args);
-  const rows = loadRows(args);
-  const ladder = loadLadder(args);
-  const tierOf = (r) => r.tier || tierForModel(ladder, r.model) || 'untiered';
+  const { rows, malformed } = loadRows(args);
+  const tiers = loadTiers(args);
+  const ladder = ladderOf(tiers);
 
-  const doerRows = rows.filter(
-    (r) => r.agent_type !== 'warboss-orchestrator' && !String(r.agent_type || '').toLowerCase().includes('runner')
-  );
+  const doerRows = rows.filter((r) => roleOf(r) === 'doer');
   if (doerRows.length === 0) die('no doer rows in ledger — nothing to advise on');
 
   const verdicts = loadVerdicts(verdictsPath(args));
@@ -523,20 +436,18 @@ function cmdAdvise(args) {
   // --- Per-tier economics: dispatches, tokens, verdict counts, spend ----------
   const byTier = new Map();
   for (const r of doerRows) {
-    const t = tierOf(r);
+    const t = tierOf(r, ladder);
     const m = byTier.get(t) || {
+      rows: [],
       dispatches: 0,
       tokens: 0,
       annotated: 0,
       greens: 0,
       reds: 0,
-      usd: 0,
-      usdKnown: true,
     };
+    m.rows.push(r);
     m.dispatches += 1;
     m.tokens += r.tokens || 0;
-    if (typeof r.est_usd === 'number') m.usd += r.est_usd;
-    else m.usdKnown = false;
     const v = verdicts.get(r.agent_id);
     if (v && v.verdict) {
       m.annotated += 1;
@@ -546,37 +457,43 @@ function cmdAdvise(args) {
     byTier.set(t, m);
   }
 
-  // Derived, per tier — only when the denominator is non-zero.
+  // Derived, per tier — only when the denominator is non-zero. Each $ is a
+  // low/high pair (they differ only for legacy rows without the 1h cache split).
   const derived = new Map();
   for (const [t, m] of byTier) {
+    const s = sumUsd(m.rows, tiers);
+    m.unpriced = s.unpriced;
     const triesPerGreen = m.greens > 0 ? m.annotated / m.greens : null;
-    const usdPerDispatch = m.dispatches > 0 ? m.usd / m.dispatches : null;
-    const usdPerGreen = triesPerGreen !== null && usdPerDispatch !== null ? usdPerDispatch * triesPerGreen : null;
-    derived.set(t, { triesPerGreen, usdPerDispatch, usdPerGreen });
+    const perDisp = m.dispatches > 0 ? { low: s.low / m.dispatches, high: s.high / m.dispatches } : null;
+    const perGreen = triesPerGreen !== null && perDisp !== null
+      ? { low: perDisp.low * triesPerGreen, high: perDisp.high * triesPerGreen }
+      : null;
+    derived.set(t, { triesPerGreen, perDisp, perGreen });
   }
 
-  // Order LOW, MID, HIGH, then anything else — same sort as summary.
-  const order = ['LOW', 'MID', 'HIGH'];
-  const byOrder = (a, b) => {
-    const ia = order.indexOf(a), ib = order.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  const tierList = [...byTier.keys()].sort(byTierOrder);
+
+  const dollars = (v, partial) => {
+    const lo = v.low.toFixed(4);
+    const hi = v.high.toFixed(4);
+    return `$${lo}${lo === hi ? '' : `–$${hi}`}${partial ? ' (partial)' : ''}`;
   };
-  const tiers = [...byTier.keys()].sort(byOrder);
 
-  const dollars = (v, known) => (known ? `$${v.toFixed(4)}` : `$${v.toFixed(4)} (partial)`);
-
-  process.stdout.write(`warboss-horde advise — ${file}\n\n`);
+  process.stdout.write(`warboss-horde advise — ${file}\n`);
+  if (malformed > 0) process.stdout.write(malformedLine(malformed));
+  process.stdout.write('\n');
   process.stdout.write('tier economics (doer dispatches, joined with verdicts)\n');
   process.stdout.write(
     `${pad('tier', 12)}${padl('disp', 6)}${padl('annot', 7)}${padl('green', 7)}${padl('red', 5)}` +
     `${padl('tries/green', 13)}${padl('$/disp', 9)}${padl('$/green', 9)}\n`
   );
-  for (const t of tiers) {
+  for (const t of tierList) {
     const m = byTier.get(t);
     const d = derived.get(t);
+    const partial = m.unpriced > 0;
     const tries = d.triesPerGreen === null ? '—' : d.triesPerGreen.toFixed(2);
-    const perDisp = d.usdPerDispatch === null ? '—' : dollars(d.usdPerDispatch, m.usdKnown);
-    const perGreen = d.usdPerGreen === null ? '—' : dollars(d.usdPerGreen, m.usdKnown);
+    const perDisp = d.perDisp === null ? '—' : dollars(d.perDisp, partial);
+    const perGreen = d.perGreen === null ? '—' : dollars(d.perGreen, partial);
     process.stdout.write(
       `${pad(t, 12)}${padl(m.dispatches, 6)}${padl(m.annotated, 7)}${padl(m.greens, 7)}${padl(m.reds, 5)}` +
       `${padl(tries, 13)}${padl(perDisp, 9)}${padl(perGreen, 9)}\n`
@@ -604,8 +521,8 @@ function cmdAdvise(args) {
     }
     const d1 = derived.get(t1);
     const d2 = derived.get(t2);
-    const retryCost = d1.usdPerDispatch;
-    const liftCost = d2.usdPerGreen;
+    const retryCost = d1.perDisp.low;
+    const liftCost = d2.perGreen.low;
     const x = retryCost.toFixed(4);
     const y = liftCost.toFixed(4);
     if (retryCost < liftCost) {

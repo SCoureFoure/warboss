@@ -2,20 +2,21 @@
   "$comment": "The horde ladder. Ordered cheapest -> most capable. The NUMBER of rungs is the number of entries here: 3 models -> 3 rungs, 2 -> 2. The /delegate skill reads this to know which model serves which entropy band. Edit `model` to pin a rung to a specific model (alias haiku|sonnet|opus, or a full model id like claude-haiku-4-5-20251001). Optional `match` lists EVERY model id that serves the rung's band, so one rung can cover several models -- the top rung uses it because the orchestrator may be driven as opus or as fable, and a model on no rung is counted `untiered` and escapes the accounting fail-open. Add or remove a rung to change the ladder; the framework routes across whatever rungs exist. The HIGHEST rung (orchestrator: true) is the main agent / WARBOSS itself — work that lands there is decomposed or escalated, never dispatched to a subagent. Every lower rung is dispatched to the `doer` subagent with `model` set to that rung's model.",
   "doer": "doer",
   "runner": "runner",
-  "prices": {
-    "$comment": "BLENDED $/MILLION-tokens, used ONLY by the manual `scripts/ledger.mjs add` fallback (which has just an aggregate token count). The automatic hook path uses `pricing` below instead — prefer it. Set a model to null to log tokens only.",
-    "haiku": 2.4,
-    "sonnet": 9.0,
-    "opus": 45.0
+  "blend": {
+    "$comment": "Used ONLY by the manual `scripts/ledger.mjs add` fallback, which has just an aggregate token count. Blended $/M is DERIVED, never hand-typed: sum of mix[class] x pricing rate[class] for the model the alias names (a full model id also works). `mix` is the token-class mix of this repo's 44 deduplicated doer rows, measured 2026-12-03. Rows priced this way are marked `blended` on the boards.",
+    "aliases": { "haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5" },
+    "mix": { "input": 0.004, "output": 0.018, "cache_read": 0.86, "cache_write": 0.118 }
   },
   "pricing": {
-    "$comment": "Per-class $/MILLION-tokens from the Anthropic price sheet fetched 2026-10-21 (see .warboss-horde/out/research-official.md). Used by both automatic meters via scripts/pricing.mjs, which prices EACH message: keys match a model id case-insensitively, longest key wins, and a key must end at a version boundary (end of id, '[', '@', or '-YYYYMMDD'), so an unlisted version prices as null instead of borrowing a neighbour's rate. cache_write is the 5-minute write, cache_write_1h the 1-hour write. `above` swaps in its rates when one request's prompt (input + cache read + cache write) exceeds prompt_tokens. Add every new model id here before driving it.",
+    "$comment": "Per-class $/MILLION-tokens from the official price sheet (platform.claude.com/docs/en/about-claude/pricing), re-checked 2026-12-03. Read by scripts/cost-core.mjs, which prices every ledger row at READ time, so a correction here re-prices all history. Keys match a model id case-insensitively, longest key wins, and a key must end at a version boundary (end of id, '[', '@', or '-YYYYMMDD'), so an unlisted version prices as null instead of borrowing a neighbour's rate. cache_write is the 5-minute write, cache_write_1h the 1-hour write. `above` swaps in its rates when one request's prompt (input + cache read + cache write) exceeds prompt_tokens. `fast_multiplier` scales every class for messages with usage.speed == 'fast' (fast mode; cache multipliers stack on top). Add every new model id here before driving it.",
+    "fable-5-2": { "input": 8, "output": 40, "cache_read": 0.2, "cache_write": 10, "cache_write_1h": 16, "fast_multiplier": 2 },
+    "mythos-5-2": { "input": 8, "output": 40, "cache_read": 0.2, "cache_write": 10, "cache_write_1h": 16, "fast_multiplier": 2 },
     "fable-5-1": { "input": 10, "output": 50, "cache_read": 0.25, "cache_write": 12.5, "cache_write_1h": 20 },
     "fable-5": { "input": 10, "output": 50, "cache_read": 1, "cache_write": 12.5, "cache_write_1h": 20 },
     "mythos-5-1": { "input": 10, "output": 50, "cache_read": 0.25, "cache_write": 12.5, "cache_write_1h": 20 },
     "mythos-5": { "input": 10, "output": 50, "cache_read": 1, "cache_write": 12.5, "cache_write_1h": 20 },
-    "opus-5-5": { "input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5, "cache_write_1h": 8 },
-    "opus-5": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10 },
+    "opus-5-5": { "input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5, "cache_write_1h": 8, "fast_multiplier": 2 },
+    "opus-5": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10, "fast_multiplier": 2 },
     "opus-4-8": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10 },
     "opus-4-7": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10 },
     "opus-4-6": { "input": 5, "output": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10 },
@@ -31,6 +32,7 @@
     "haiku-4-5": { "input": 1, "output": 5, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2 },
     "haiku-3-5": { "input": 0.8, "output": 4, "cache_read": 0.08, "cache_write": 1, "cache_write_1h": 1.6 }
   },
+  "web_search_usd_per_request": 0.01,
   "ladder": [
     {
       "rung": 1,

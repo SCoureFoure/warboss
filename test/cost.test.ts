@@ -21,6 +21,20 @@ test("AC1 costOf: cache read 0.1x, cache write 1.25x input rate", () => {
   assert.ok(Math.abs(c - (0.1 + 1.25)) < 1e-9, `got ${c}`);
 });
 
+test("cost-ledger AC23 costBreakdown uses the model's own cache rates when given", () => {
+  // Opus 5.5 shape: cache reads are 0.05x input (0.20), 5m writes 1.25x (5) — not the 0.1x default.
+  const O: ModelSpec = {
+    id: "claude-opus-5-5", label: "opus-5-5", inputPerMTok: 4, outputPerMTok: 20,
+    cacheReadPerMTok: 0.2, cacheWritePerMTok: 5,
+  };
+  const b = costBreakdown(O, {
+    inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 1_000_000, cacheCreationInputTokens: 1_000_000,
+  });
+  assert.ok(Math.abs(b.cacheReadCost - 0.2) < 1e-9, `read ${b.cacheReadCost}`);
+  assert.ok(Math.abs(b.cacheWriteCost - 5) < 1e-9, `write ${b.cacheWriteCost}`);
+  assert.ok(Math.abs(b.totalCost - 5.2) < 1e-9);
+});
+
 test("AC2 ledger: record accumulates, totals sum, tag filter restricts", () => {
   const l = new Ledger();
   l.record({ kind: "a", model: M, usage: { inputTokens: 1_000_000, outputTokens: 0 }, wallMs: 10, tags: { arm: "A" } });

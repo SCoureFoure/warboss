@@ -3,7 +3,8 @@
  *
  * The thesis is settled on correctness-per-dollar, so every model the harness
  * can call is pinned here with its price. Pricing is USD per 1M tokens, taken
- * from the Anthropic model catalog (cached 2026-06). Update both the id and the
+ * from the Anthropic model catalog (re-checked 2026-12-03; tests pin these equal to
+ * plugins/warboss-horde/tiers.json). Update both the id and the
  * price together — cost.ts reads these and a wrong price silently corrupts the
  * one metric the whole project is judged on.
  */
@@ -17,6 +18,10 @@ export interface ModelSpec {
   readonly inputPerMTok: number;
   /** USD per 1M output tokens. */
   readonly outputPerMTok: number;
+  /** USD per 1M cache-read tokens. When absent, cost.ts uses 0.1x input. */
+  readonly cacheReadPerMTok?: number;
+  /** USD per 1M 5-minute cache-write tokens. When absent, 1.25x input. */
+  readonly cacheWritePerMTok?: number;
 }
 
 /**
@@ -44,6 +49,8 @@ export const TIERS = {
     label: "haiku-4-5",
     inputPerMTok: 1.0,
     outputPerMTok: 5.0,
+    cacheReadPerMTok: 0.1,
+    cacheWritePerMTok: 1.25,
   },
   /** Mid model. Handles higher residual entropy than LOW. */
   MID: {
@@ -51,6 +58,8 @@ export const TIERS = {
     label: "sonnet-4-6",
     inputPerMTok: 3.0,
     outputPerMTok: 15.0,
+    cacheReadPerMTok: 0.3,
+    cacheWritePerMTok: 3.75,
   },
   /** High model. Highest entropy absorption; the E1a Arm D one-shot baseline. */
   HIGH: {
@@ -58,6 +67,8 @@ export const TIERS = {
     label: "opus-4-8",
     inputPerMTok: 5.0,
     outputPerMTok: 25.0,
+    cacheReadPerMTok: 0.5,
+    cacheWritePerMTok: 6.25,
   },
 } as const satisfies Record<string, ModelSpec>;
 

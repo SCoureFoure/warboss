@@ -35,5 +35,14 @@ Chosen by the orchestrator to make a slice decidable. The Leader has not ruled o
   `--out`.
 - **Bash-gate subagent detection** = the transcript file's parent directory is named exactly `subagents`.
 - **Dashboard time charts drop points with an unparseable `ts`.** Totals and tables still count those rows.
-- **`ledger.mjs` still exits 1 on a malformed ledger line** for `summary` and `advise`. Left as is because a comment
-  in the file says it is deliberate; the dashboard skips such lines instead. The two boards disagree here.
+- ~~`ledger.mjs` still exits 1 on a malformed ledger line~~ — superseded 2026-12-03 by
+  [cost-ledger D8](../specs/cost-ledger.spec.md): both boards skip and count malformed lines and mark totals partial.
+
+## Settled 2026-12-03 (cost ledger, [specs/cost-ledger.spec.md](../specs/cost-ledger.spec.md))
+
+- **Dollars lead the board; tokens are never presented as cost.** Owner direction: the numbers may be theoretical but
+  their proportions must be right.
+- **Rows are priced at read time** from `tiers.json`; stored `est_usd` is a log-time snapshot only.
+- **Fiat to confirm:** non-doer subagents (`general-purpose`, `web-fetch`, `Explore`, ...) count in the do band of
+  decide:do but not as doer dispatches; legacy rows without the 1h split are shown as a 5m–1h range rather than
+  assumed 5m; the manual-`add` blend uses this repo's measured doer token mix.
