@@ -1,6 +1,7 @@
 import { Contract, type ContractCase } from "./contract.ts";
 import { Agent } from "./agent.ts";
 import { convergenceProbe } from "./gate.ts";
+import { isDeepStrictEqual } from "node:util";
 
 export class DecompositionParseError extends Error {
   constructor(
@@ -83,6 +84,28 @@ const AUDIT_SYSTEM =
 // Audit double parse-failure sentinel (spec rev 3, pinned — copied verbatim).
 const AUDIT_UNAVAILABLE_SENTINEL =
   "<audit-unavailable>: audit output unparseable after one re-ask";
+
+// rev 7 (AC19): amend may only add. Returns null when `after` keeps every pre-amend fact,
+// else the exact sentinel string for the first violation.
+function amendTamper(before: readonly RequirementDraft[], after: readonly RequirementDraft[]): string | null {
+  const beforeIds = before.map((d) => d.id);
+  const afterIds = after.map((d) => d.id);
+  if (beforeIds.length !== afterIds.length || beforeIds.some((id, i) => id !== afterIds[i])) {
+    return "<amend-rejected>: amend output changed the requirement list";
+  }
+  for (let i = 0; i < before.length; i++) {
+    const b = before[i] as RequirementDraft;
+    const a = after[i] as RequirementDraft;
+    const fail = (field: string): string =>
+      `<amend-rejected>: amend output changed pre-amend content of '${b.id}' (${field})`;
+    if (a.requirement !== b.requirement) return fail("requirement");
+    if (a.entry !== b.entry) return fail("entry");
+    if (a.signature !== b.signature) return fail("signature");
+    if (b.examples.some((eb) => !a.examples.some((ea) => isDeepStrictEqual(ea, eb)))) return fail("examples");
+    if (b.resolutions.some((rb) => !a.resolutions.some((ra) => isDeepStrictEqual(ra, rb)))) return fail("resolutions");
+  }
+  return null;
+}
 
 const SCHEMA_TEXT = `Output a JSON array of requirements. Schema for each item:
 {
@@ -529,20 +552,28 @@ export async function decompose(opts: DecomposeOptions): Promise<DraftSet> {
           remainingAuditGaps = amendableGaps.map((g) => `${g.id}: ${g.gap}`);
         } else {
           // Mechanical validation throw still propagates (pinned by the error-example-mandate test)
-          drafts = validateDrafts(amendedItems, maxRequirements);
+          const validated = validateDrafts(amendedItems, maxRequirements);
 
-          const unaddressed = amendableGaps.filter((gap) => {
-            const p = pinned.find((pe) => pe.id === gap.id && pe.gap === gap.gap);
-            if (!p) return true;
-            const req = drafts.find((d) => d.id === gap.id);
-            if (!req) return true;
-            const preNames = preAmendNames.get(gap.id) ?? new Set<string>();
-            const addressed = p.examples.some(
-              (name) => req.examples.some((ex) => ex.name === name) && !preNames.has(name),
-            );
-            return !addressed;
-          });
-          remainingAuditGaps = unaddressed.map((g) => `${g.id}: ${g.gap}`);
+          // rev 7 (AC19): additive-only — a tampered amend is rejected wholesale
+          const tamper = amendTamper(drafts, validated);
+          if (tamper !== null) {
+            remainingAuditGaps = [...amendableGaps.map((g) => `${g.id}: ${g.gap}`), tamper];
+          } else {
+            drafts = validated;
+
+            const unaddressed = amendableGaps.filter((gap) => {
+              const p = pinned.find((pe) => pe.id === gap.id && pe.gap === gap.gap);
+              if (!p) return true;
+              const req = drafts.find((d) => d.id === gap.id);
+              if (!req) return true;
+              const preNames = preAmendNames.get(gap.id) ?? new Set<string>();
+              const addressed = p.examples.some(
+                (name) => req.examples.some((ex) => ex.name === name) && !preNames.has(name),
+              );
+              return !addressed;
+            });
+            remainingAuditGaps = unaddressed.map((g) => `${g.id}: ${g.gap}`);
+          }
         }
       }
 

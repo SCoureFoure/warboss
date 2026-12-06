@@ -1,6 +1,6 @@
 # Spec — warboss-decomposition (intent → requirements → frozen contracts)
 
-> Status: active · **rev 6** (2026-07-02: the fractal gets a mechanism — `decomposeRecursive(opts & {maxDepth?: 2})`. Rev 5's cap rule said an over-cap intent "must be decomposed further UP the chain" but no code path did it; now the over-cap throw is a typed `RequirementCapExceeded` (count, cap, and `costUsd` stamped by `decompose` so the spent call is not a cost leak), and the wrapper catches exactly that error, issues one `warboss.partition` call (pinned `PARTITION_SYSTEM`; each sub-intent must be self-contained and carry its shared seam verbatim in a `seam` field), parses with the standard one-re-ask policy, requires 2..maxRequirements sub-intents (a 1-element partition is no progress — fail up), recurses sequentially with the seam joined into each child's `context`, and merges children in order — duplicate requirement ids across children throw, `costUsd` totals every call including the failed oversized decompose. Depth exhausted → the cap error propagates (fail-closed). Plain `decompose` is unchanged) · **rev 5** (2026-07-02: amend verification is mechanical — rev 4's implementation counted a gap as addressed when the requirement's example COUNT grew, so one unrelated added example silently cleared every gap on that requirement (a fail-open hole in the one audit→amend round). The amend call now instructs an object output `{"requirements": [...], "pinned": [{"id", "gap", "examples": [<new example names>]}]}`; a gap is addressed iff a pinned entry matches its `id` + `gap` verbatim AND names ≥1 example that exists on the post-amend requirement and was NOT among that requirement's pre-amend example names. Old bare-array amend output remains parseable but earns no credit (fail-closed back-compat: drafts used, all gaps carried); malformed pinned entries are dropped; `validateDrafts` failures on the amended requirements still propagate (the mandate survives the second pass)) · **rev 4** (2026-06-12: underdetermined-semantics kick-back, driven by the E2 measurement `archive/reports/e2-verdict.md` — (1) fiat-flagging: every requirement carries a `resolutions` array naming each semantic choice and whether the intent forced it (`basis: "intent"`) or the warboss chose by fiat (`basis: "fiat"`); fiat entries escalate to Leader; (2) audit gaps are classified `intentDecides: true|false` — intent-undecided gaps are NEVER self-amended, they escalate; (3) `admit` drops the introspective `gruntJudge` from the decision path (three calibration FAILs: `archive/reports/gate-calibration-verdict.md`, `archive/reports/derive-calibration-verdict.md`, E2 admit-in-anger 0-questions miss) — the convergence probe is the only admission instrument, fail-closed when no battery; (4) `maxRequirements` is injected into the decompose prompt, closing the H-14 gap where the cap was post-validation only) · rev 3 2026-06-11: H-9 gaps closed — audit double parse-failure pinned to sentinel (was silent fail-open), `auditGaps` entry format pinned, audit prompt cosmetic fixed to match code; AC10/AC11 added · rev 2 2026-06-10: entropy-reduction mandates in `DECOMPOSE_SYSTEM` · Feature: warboss-decomposition · Added: 2026-06-10 · Maps to: PLAN Phase 4 (warboss decomposition) + E2 substrate
+> Status: active · **rev 7** (2026-12-06: amend is additive-only — rev 5/6 replaced the drafts wholesale with the amend output after shape validation, so the amend call could flip an existing `expected`, drop an example, rewrite a requirement, or drop a `fiat` resolution (silently deleting its escalation) and the result still froze. The amend output is now checked against the pre-amend drafts AFTER `validateDrafts` (so the AC6 mandate throw still wins): same requirement ids in the same order, `requirement` / `entry` / `signature` unchanged, every pre-amend example and every pre-amend resolution still present deep-equal. Additions are allowed. Any violation rejects the whole amend — pre-amend drafts are frozen, every amendable gap is carried, and one pinned `<amend-rejected>` sentinel is appended to `auditGaps`; no throw, matching the unparseable-amend path. AC19) · **rev 6** (2026-07-02: the fractal gets a mechanism — `decomposeRecursive(opts & {maxDepth?: 2})`. Rev 5's cap rule said an over-cap intent "must be decomposed further UP the chain" but no code path did it; now the over-cap throw is a typed `RequirementCapExceeded` (count, cap, and `costUsd` stamped by `decompose` so the spent call is not a cost leak), and the wrapper catches exactly that error, issues one `warboss.partition` call (pinned `PARTITION_SYSTEM`; each sub-intent must be self-contained and carry its shared seam verbatim in a `seam` field), parses with the standard one-re-ask policy, requires 2..maxRequirements sub-intents (a 1-element partition is no progress — fail up), recurses sequentially with the seam joined into each child's `context`, and merges children in order — duplicate requirement ids across children throw, `costUsd` totals every call including the failed oversized decompose. Depth exhausted → the cap error propagates (fail-closed). Plain `decompose` is unchanged) · **rev 5** (2026-07-02: amend verification is mechanical — rev 4's implementation counted a gap as addressed when the requirement's example COUNT grew, so one unrelated added example silently cleared every gap on that requirement (a fail-open hole in the one audit→amend round). The amend call now instructs an object output `{"requirements": [...], "pinned": [{"id", "gap", "examples": [<new example names>]}]}`; a gap is addressed iff a pinned entry matches its `id` + `gap` verbatim AND names ≥1 example that exists on the post-amend requirement and was NOT among that requirement's pre-amend example names. Old bare-array amend output remains parseable but earns no credit (fail-closed back-compat: drafts used, all gaps carried); malformed pinned entries are dropped; `validateDrafts` failures on the amended requirements still propagate (the mandate survives the second pass)) · **rev 4** (2026-06-12: underdetermined-semantics kick-back, driven by the E2 measurement `archive/reports/e2-verdict.md` — (1) fiat-flagging: every requirement carries a `resolutions` array naming each semantic choice and whether the intent forced it (`basis: "intent"`) or the warboss chose by fiat (`basis: "fiat"`); fiat entries escalate to Leader; (2) audit gaps are classified `intentDecides: true|false` — intent-undecided gaps are NEVER self-amended, they escalate; (3) `admit` drops the introspective `gruntJudge` from the decision path (three calibration FAILs: `archive/reports/gate-calibration-verdict.md`, `archive/reports/derive-calibration-verdict.md`, E2 admit-in-anger 0-questions miss) — the convergence probe is the only admission instrument, fail-closed when no battery; (4) `maxRequirements` is injected into the decompose prompt, closing the H-14 gap where the cap was post-validation only) · rev 3 2026-06-11: H-9 gaps closed — audit double parse-failure pinned to sentinel (was silent fail-open), `auditGaps` entry format pinned, audit prompt cosmetic fixed to match code; AC10/AC11 added · rev 2 2026-06-10: entropy-reduction mandates in `DECOMPOSE_SYSTEM` · Feature: warboss-decomposition · Added: 2026-06-10 · Maps to: PLAN Phase 4 (warboss decomposition) + E2 substrate
 > Source of truth for the machine that manufactures the membrane: a HIGH-tier
 > warboss takes Leader's intent and emits requirements, each carrying acceptance
 > examples (AHN bootstrap rule), each frozen into an executable contract, each
@@ -213,6 +213,23 @@ src/warboss.ts:
    gap list only (capture-assertable — no intent-undecided gap text may
    appear in the amend prompt), instruction to add examples that pin each
    gap (same schema out). Re-run stage-3 validation on the amended drafts.
+   **Additive-only (rev 7, AC19).** After validation, the amended drafts must
+   keep every pre-amend fact: the same requirement ids in the same order (none
+   dropped, none added); `requirement`, `entry` and `signature` unchanged; every
+   pre-amend example present deep-equal (key order ignored; position may move);
+   every pre-amend resolution present deep-equal. New examples and new
+   resolutions are allowed. On the first violation the whole amend is rejected:
+   the pre-amend drafts are frozen, every amendable gap is carried as
+   `${id}: ${gap}`, and exactly one sentinel is appended after them — either
+   `<amend-rejected>: amend output changed the requirement list` (ids differ in
+   count, value or order) or
+   `<amend-rejected>: amend output changed pre-amend content of '${id}' (${field})`
+   where `field` is the first of `requirement | entry | signature | examples |
+   resolutions` that fails, checking requirements in order. No throw — a
+   rejected amend is an advisory failure, like an unparseable amend.
+   Rationale: the amend is told to ADD examples for a gap; a rewrite of an
+   existing pin is an un-audited second decomposition, and a dropped `fiat`
+   resolution deletes a Leader-facing escalation.
    Exactly ONE audit→amend round — amendable gaps still unpinned after the
    round (i.e. gaps the amend did not address) land in `DraftSet.auditGaps`,
    each formatted exactly `${id}: ${gap}` (rev 3, pinned). Bounded cost; no
@@ -381,9 +398,29 @@ this decomposition could not decide without inventing intent. Pinned rules:
     mapping to a genuinely new example → `auditGaps: []` and the example present
     on the frozen contract.
 
+19. **AC19 — amend is additive-only (rev 7).** Pre-amend draft `dur-parse` with
+    examples `basic`, `invalid` and one `fiat` resolution; one amendable gap. Each
+    amend output below also adds a new example `zero` with a correct `pinned`
+    mapping, so only the tamper decides the outcome. Rejected cases assert: frozen
+    contract examples deep-equal the pre-amend examples (no `zero`), `auditGaps`
+    deep-equals `[\`dur-parse: ${gap}\`, <sentinel>]`, the fiat escalation is still
+    present, no throw.
+    (a) existing example `basic` with `expected` flipped → sentinel field `examples`;
+    (b) example `basic` dropped → `examples`;
+    (c) `requirement` text changed → `requirement`; (d) `entry` changed → `entry`;
+    (e) `signature` changed → `signature`;
+    (f) the fiat resolution dropped → `resolutions`, and `escalations` still
+    contains the pre-amend fiat entry;
+    (g) a second requirement id added → list sentinel;
+    (h) two-requirement draft, amend drops one → list sentinel;
+    (i) accepted: additions only (new example `zero` + new `intent` resolution,
+    existing examples reordered) → `auditGaps: []`, frozen contract has `zero`;
+    (j) ordering: amend output that both violates the error-example mandate and
+    changes `requirement` → throws the mandate error (validation runs first, AC6).
+
 ## Verifies-with
 
-- Tests: `test/warboss.test.ts` — AC1–AC18, offline, scripted fake
+- Tests: `test/warboss.test.ts` — AC1–AC19, offline, scripted fake
   `MessagesClient` (multi-call scripts keyed by call order). Rev-4 note:
   pre-existing fixtures gain a `resolutions: []` field (AC12 makes it
   mandatory) and AC7/AC8 fixtures change from judge scripts to probe

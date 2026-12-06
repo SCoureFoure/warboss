@@ -9,16 +9,11 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
 
 ## Now
 
-1. **Amend step can rewrite frozen content** (`src/warboss.ts:532`, decompose F1). The amend reply may change or
-   drop existing examples and requirements and the result is still frozen; `validateDrafts` checks shape only.
-   Reported by review, not yet confirmed by reading the code. Proves: an amend can only add what the audit asked
-   for. Runnable: a `test/warboss.test.ts` case with a scripted amend that flips one existing `expected`.
-
-2. **Rerun the audit on or after 2026-10-28** to measure the idle relay against its 12.4% baseline:
+1. **Rerun the audit on or after 2026-10-28** to measure the idle relay against its 12.4% baseline:
    `node plugins/warboss-horde/scripts/audit.mjs --out .warboss-horde/out/audit-r3`, then compare the
    `## Idle relay` section with `.warboss-horde/out/audit-r2/summary.md`.
 
-3. **Orchestrator file-traffic experiments** (2026-10-21, from `.warboss-horde/out/research-*.md`). Claim under
+2. **Orchestrator file-traffic experiments** (2026-10-21, from `.warboss-horde/out/research-*.md`). Claim under
    test: most orchestrator cost is files passed around (reads in, contracts out), not execution.
    - **X0, prefix attribution — DONE 2026-10-21, PASS.** `audit.mjs` prices every block entering the prefix
      (`test/audit-x0.test.mjs`; run in `.warboss-horde/out/audit-x0/summary.md`, 36 sessions, $248). File share
@@ -117,6 +112,12 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
   Decide whether these two files replace that rule here.
 
 ## Done
+
+- 2026-12-06 — Amend is additive-only (`specs/warboss-decomposition.spec.md` rev 7, AC19, branch
+  `fix/amend-additive`): confirmed that the amend reply replaced the drafts wholesale. It is now checked against the
+  pre-amend drafts after `validateDrafts`. Any change to ids, `requirement`, `entry`, `signature`, or an existing
+  example or resolution rejects the whole amend: pre-amend drafts freeze, gaps carry, and an `<amend-rejected>`
+  sentinel lands in `auditGaps`. Fiat to confirm: reject-and-carry rather than throw (see docs/decisions.md).
 
 - 2026-12-03 — Cost ledger proportions (`specs/cost-ledger.spec.md`, branch `fix/cost-ledger`): one pricing core,
   read-time pricing (replaces the `est_usd: null` backfill item), non-doer subagents out of the doer band, dollars

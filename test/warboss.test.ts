@@ -1,4 +1,4 @@
-/** AC1–AC17 — see specs/warboss-decomposition.spec.md rev 4 */
+/** AC1–AC19 — see specs/warboss-decomposition.spec.md rev 7 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -1439,6 +1439,149 @@ test("amend: correct mapping clears the gap", async () => {
   const contract = draft.contracts[0];
   assert.ok(contract !== undefined);
   assert.ok(contract.examples.some((ex) => ex.name === "zero"), "amended example present");
+});
+
+// rev 7 (AC19): additive-only amend
+const AC19_ORIG = JSON.stringify([
+  {
+    id: "dur-parse",
+    requirement: "Parse a duration string.",
+    entry: "parseDuration",
+    signature: "(s: string) => number",
+    examples: [
+      { name: "basic", input: ["1h"], expected: 3600 },
+      { name: "invalid", input: ["-1h"], expected: "<throws>", throws: true },
+    ],
+    resolutions: [{ point: "bare numeric input", chosen: "throws", basis: "fiat" }],
+  },
+]);
+const AC19_FIAT = "dur-parse: fiat — bare numeric input → throws";
+const AC19_DUR_EXTRA = {
+  id: "dur-extra",
+  requirement: "Extra.",
+  entry: "durExtra",
+  signature: "(x: number) => number",
+  examples: [
+    { name: "ok", input: [1], expected: 1 },
+    { name: "bad", input: [-1], expected: "<throws>", throws: true },
+  ],
+  resolutions: [],
+};
+
+// Deep copy of AC19_ORIG's single requirement, plus the new `zero` example, then mutated.
+function ac19Req(mutate?: (x: any) => void): any {
+  const r = JSON.parse(AC19_ORIG)[0];
+  r.examples.push({ name: "zero", input: ["0s"], expected: 0 });
+  mutate?.(r);
+  return r;
+}
+
+async function ac19Run(amendRequirements: unknown[], origText = AC19_ORIG): Promise<DraftSet> {
+  const amendObj = JSON.stringify({
+    requirements: amendRequirements,
+    pinned: [{ id: "dur-parse", gap: AMEND_GAP_TEXT, examples: ["zero"] }],
+  });
+  const client = scriptedClient([
+    { text: "```json\n" + origText + "\n```" },
+    { text: AMEND_GAP_RESPONSE },
+    { text: "```json\n" + amendObj + "\n```" },
+  ]);
+  const { agent } = makeAgent(client);
+  return decompose({ agent, intent: "test" });
+}
+
+function assertRejected(draft: DraftSet, sentinel: string): void {
+  assert.deepEqual(draft.contracts[0]?.examples, JSON.parse(AC19_ORIG)[0].examples);
+  assert.deepEqual(draft.auditGaps, [`dur-parse: ${AMEND_GAP_TEXT}`, sentinel]);
+  assert.ok(draft.escalations.includes(AC19_FIAT), "fiat escalation still present");
+}
+
+const AC19_EXAMPLES_SENTINEL =
+  "<amend-rejected>: amend output changed pre-amend content of 'dur-parse' (examples)";
+
+test("AC19 — (a) existing example expected flipped is rejected (examples)", async () => {
+  const draft = await ac19Run([ac19Req((r) => { r.examples[0].expected = 9999; })]);
+  assertRejected(draft, AC19_EXAMPLES_SENTINEL);
+});
+
+test("AC19 — (b) existing example dropped is rejected (examples)", async () => {
+  const draft = await ac19Run([ac19Req((r) => { r.examples.splice(0, 1); })]);
+  assertRejected(draft, AC19_EXAMPLES_SENTINEL);
+});
+
+test("AC19 — (c) requirement text changed is rejected (requirement)", async () => {
+  const draft = await ac19Run([
+    ac19Req((r) => { r.requirement = "Parse a duration string, loosely."; }),
+  ]);
+  assertRejected(
+    draft,
+    "<amend-rejected>: amend output changed pre-amend content of 'dur-parse' (requirement)",
+  );
+});
+
+test("AC19 — (d) entry changed is rejected (entry)", async () => {
+  const draft = await ac19Run([ac19Req((r) => { r.entry = "parseDur"; })]);
+  assertRejected(
+    draft,
+    "<amend-rejected>: amend output changed pre-amend content of 'dur-parse' (entry)",
+  );
+});
+
+test("AC19 — (e) signature changed is rejected (signature)", async () => {
+  const draft = await ac19Run([ac19Req((r) => { r.signature = "(s: string) => bigint"; })]);
+  assertRejected(
+    draft,
+    "<amend-rejected>: amend output changed pre-amend content of 'dur-parse' (signature)",
+  );
+});
+
+test("AC19 — (f) fiat resolution dropped is rejected (resolutions), fiat escalation kept", async () => {
+  const draft = await ac19Run([ac19Req((r) => { r.resolutions = []; })]);
+  assertRejected(
+    draft,
+    "<amend-rejected>: amend output changed pre-amend content of 'dur-parse' (resolutions)",
+  );
+  assert.deepEqual(draft.escalations, [AC19_FIAT]);
+});
+
+test("AC19 — (g) added requirement is rejected (requirement list)", async () => {
+  const draft = await ac19Run([ac19Req(), AC19_DUR_EXTRA]);
+  assertRejected(draft, "<amend-rejected>: amend output changed the requirement list");
+});
+
+test("AC19 — (h) dropped requirement is rejected (requirement list)", async () => {
+  const draft = await ac19Run([ac19Req()], JSON.stringify([JSON.parse(AC19_ORIG)[0], AC19_DUR_EXTRA]));
+  assert.equal(draft.contracts.length, 2);
+  assert.deepEqual(draft.auditGaps, [
+    `dur-parse: ${AMEND_GAP_TEXT}`,
+    "<amend-rejected>: amend output changed the requirement list",
+  ]);
+});
+
+test("AC19 — (i) additive amend accepted: new example and intent resolution, reordered examples", async () => {
+  const r = ac19Req((x) => {
+    x.examples.reverse();
+    x.resolutions.push({ point: "zero input", chosen: "returns 0", basis: "intent" });
+  });
+  const draft = await ac19Run([r]);
+  assert.deepEqual(draft.auditGaps, []);
+  assert.ok(draft.contracts[0]?.examples.some((ex) => ex.name === "zero"), "zero present");
+  assert.ok(draft.escalations.includes(AC19_FIAT), "fiat escalation still present");
+});
+
+test("AC19 — (j) mandate-violating amend with tamper still throws (mandate), no sentinel path", async () => {
+  await assert.rejects(
+    () => ac19Run([ac19Req((r) => { r.examples.splice(1, 1); r.requirement = "Changed."; })]),
+    (err: Error) => {
+      assert.ok(err.message.includes("dur-parse"), `should name requirement: ${err.message}`);
+      assert.ok(
+        err.message.toLowerCase().includes("throws") || err.message.toLowerCase().includes("mandate"),
+        `should mention mandate: ${err.message}`,
+      );
+      return true;
+    },
+    "mandate violation should throw before the additive check",
+  );
 });
 
 // recursive decomposition (decomposeRecursive) — fixtures
