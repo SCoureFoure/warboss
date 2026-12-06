@@ -66,6 +66,11 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
        sessions, where gaps over 5 minutes turn reads into rewrites (replay the audit's idle gaps to price that).
      - Next: the floor, not the loop. X7 (slicer predicts the slice's diff: files, size, outcome; doer-loop flags a
        mismatch; prediction vs actual logged for rung calibration). The loop only pays on tasks hard enough to retry.
+   - **Trips count — DONE 2026-12-03** (`experiments/orchestrator/trips.mjs`, output `trips.md`, contract
+     `.warboss-horde/slices/trips-classify.md`). Classifies each orchestrator call in the 36 kept runs and counts
+     explore calls before and after the first slice write. X1 (drafter) makes 0 explore calls. A, X2 and X6 make
+     2.3-2.9 before the contract and 0.6-1.0 after it. Most exploring happens before the contract is written, which
+     supports aiming X7 at the per-slice floor rather than at second trips.
    - X1-X3 and X5 spend API money: paired runs on past slices, >= 3 reps per arm, owner-gated.
 
 ## Next
