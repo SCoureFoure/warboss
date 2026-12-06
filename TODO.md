@@ -9,9 +9,12 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
 
 ## Now
 
-1. **Rerun the audit on or after 2026-10-28** to measure the idle relay against its 12.4% baseline:
-   `node plugins/warboss-horde/scripts/audit.mjs --out .warboss-horde/out/audit-r3`, then compare the
-   `## Idle relay` section with `.warboss-horde/out/audit-r2/summary.md`.
+1. **Idle relay audit r3 — DONE 2026-12-06** (`.warboss-horde/out/audit-r3/summary.md` vs `audit-r2`). Cache
+   rebuilds after a >60 min gap fell from 12.15% of spend (r2; 12.4% baseline in r1) to **5.30%**. Caveats: r3 sees
+   only 11 sessions ($99) against r2's 34 ($239), because older transcripts have aged out, so the two windows hold
+   different sessions. Idle gaps still happen (6 gaps in 4 sessions), and the restart counterfactual says a relay
+   at each one would still save 17-22% ($15-19). The relay helps; it is not always taken. Next check: whether
+   those 6 gaps got the relay prompt and ignored it, or never got it.
 
 2. **Orchestrator file-traffic experiments** (2026-10-21, from `.warboss-horde/out/research-*.md`). Claim under
    test: most orchestrator cost is files passed around (reads in, contracts out), not execution.
@@ -77,8 +80,6 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
 - **LOW-first rung gate** (parked 2026-10-22). Doers ran MID 24 times vs LOW 19 with no LOW red; X6 haiku went
   green on try 1 in 8/9. A PreToolUse hook on Agent could block a doer above haiku unless the slice names a reason
   or the slice already went red at LOW. Doer spend is ~8% of the bill, so the ceiling is ~6%.
-- **Resume skill vs bash gate.** `/warboss-horde:resume` says run `resume-brief.mjs` inline; the gate blocks it.
-  Exempt the script in `bash-gate.mjs`.
 - **Cache hit rate + rebuild cause on the dashboard** (idea from cache-maxxer): both computable from transcripts
   the meter already reads.
 - **Grunt calls send no `cache_control`** (`src/agent.ts:104`). One top-level field; small win (haiku, short
@@ -112,6 +113,10 @@ Finding ids below (`core F4`, `plugin F8`, ...) point into `.warboss-horde/out/r
   Decide whether these two files replace that rule here.
 
 ## Done
+
+- 2026-12-06 — Resume skill vs bash gate (plugin 0.6.1): `node .../resume-brief.mjs` joins the control-plane
+  exemption in `bash-gate.mjs`, same no-shell-operator guard as ledger/dashboard. Live after
+  `claude plugin update warboss-horde@warboss-marketplace` and a restart.
 
 - 2026-12-06 — Amend is additive-only (`specs/warboss-decomposition.spec.md` rev 7, AC19, branch
   `fix/amend-additive`): confirmed that the amend reply replaced the drafts wholesale. It is now checked against the

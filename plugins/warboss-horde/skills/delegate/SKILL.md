@@ -184,7 +184,7 @@ mkdir -p .warboss-horde && touch .warboss-horde/gate.on   # arm (do this at Step
 rm .warboss-horde/gate.on                                 # disarm
 ```
 
-`WARBOSS_BASH_GATE=off|warn|deny` overrides the marker (`warn` allows but explains; `deny` arms without a marker). Ledger and dashboard commands are exempt. When a command genuinely cannot be dispatched, prefix it with `WARBOSS_INLINE=1` (Step 5 allows inline checks).
+`WARBOSS_BASH_GATE=off|warn|deny` overrides the marker (`warn` allows but explains; `deny` arms without a marker). Ledger, dashboard and `resume-brief.mjs` commands are exempt. When a command genuinely cannot be dispatched, prefix it with `WARBOSS_INLINE=1` (Step 5 allows inline checks).
 
 ## Context hygiene (the multiplier on every future call)
 

@@ -154,6 +154,22 @@ test('control plane exemption: node ledger/dashboard only, with no shell operato
   }
 });
 
+test('resume-brief exemption: the resume skill command runs inline, its guards still hold', () => {
+  const dir = project(true);
+  const cases = [
+    // the exact command the resume skill tells the agent to run
+    ['node "${CLAUDE_PLUGIN_ROOT}/scripts/resume-brief.mjs"', 'allow'],
+    ['node "C:/Users/u/.claude/plugins/cache/warboss-horde/scripts/resume-brief.mjs"', 'allow'],
+    ['node resume-brief.mjs', 'allow'],
+    ['node /p/scripts/resume-brief.mjs && npm test', 'deny'],
+    ['node /p/scripts/notresume-brief.mjs', 'deny'],
+    ['cat /p/scripts/resume-brief.mjs', 'deny'],
+  ];
+  for (const [cmd, want] of cases) {
+    assert.equal(decision(run(bash(dir, cmd))), want, cmd);
+  }
+});
+
 test('non-Bash tools and malformed payloads pass through (fail open, always exit 0)', () => {
   const dir = project(true);
   assert.equal(decision(run({ tool_name: 'Read', tool_input: { file_path: 'x' }, cwd: dir })), 'allow');
