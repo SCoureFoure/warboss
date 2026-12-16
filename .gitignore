@@ -29,6 +29,12 @@ Thumbs.db
 # Local switch for the PreToolUse ops gate — armed per machine, never committed.
 .warboss-horde/gate.on
 
+# Live horde ledgers: hooks append every turn, which blocks branch switches.
+# Snapshot into .warboss-horde/archive/ to keep an epoch under version control.
+.warboss-horde/ledger.jsonl
+.warboss-horde/verdicts.jsonl
+.warboss-horde/runs.jsonl
+
 # Ledger backups written by ledger.mjs when it rewrites a ledger in place.
 *.jsonl.bak
 
