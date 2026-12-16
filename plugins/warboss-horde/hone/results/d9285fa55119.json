@@ -1,0 +1,287 @@
+{
+  "plugin_version": "0.8.0",
+  "skill_hash": "d9285fa55119",
+  "scored": "2026-12-16T21:56:34.510Z",
+  "rows": [
+    {
+      "id": "board-placement-1",
+      "task": "board-placement",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 1,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 3.3489,
+      "usd": {
+        "orchestrator": 0.5874516,
+        "doer": 0.006878955000000001,
+        "ops": 0.001826465,
+        "total": 0.59615702
+      }
+    },
+    {
+      "id": "board-placement-2",
+      "task": "board-placement",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 1,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 2.7341333333333333,
+      "usd": {
+        "orchestrator": 0.5770088000000001,
+        "doer": 0.00863885,
+        "ops": 0.0017117200000000001,
+        "total": 0.58735937
+      }
+    },
+    {
+      "id": "board-placement-3",
+      "task": "board-placement",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 0,
+      "first_try": {
+        "green": 3,
+        "judged": 3
+      },
+      "agents": 5,
+      "minutes": 2.2504,
+      "usd": {
+        "orchestrator": 0.5929936,
+        "doer": 0.009666975000000001,
+        "ops": 0.0038078599999999997,
+        "total": 0.606468435
+      }
+    },
+    {
+      "id": "config-finder-1",
+      "task": "config-finder",
+      "hidden": {
+        "ok": true,
+        "pass": 9,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 0,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 1.0149166666666667,
+      "usd": {
+        "orchestrator": 0.3478368,
+        "doer": 0.007003065,
+        "ops": 0.0017284450000000001,
+        "total": 0.35656831
+      }
+    },
+    {
+      "id": "config-finder-2",
+      "task": "config-finder",
+      "hidden": {
+        "ok": true,
+        "pass": 9,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 0,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 1.08345,
+      "usd": {
+        "orchestrator": 0.37381020000000004,
+        "doer": 0.007496275,
+        "ops": 0.00160961,
+        "total": 0.382916085
+      }
+    },
+    {
+      "id": "config-finder-3",
+      "task": "config-finder",
+      "hidden": {
+        "ok": true,
+        "pass": 9,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 0,
+      "first_try": {
+        "green": 1,
+        "judged": 1
+      },
+      "agents": 2,
+      "minutes": 1.18765,
+      "usd": {
+        "orchestrator": 0.3346092,
+        "doer": 0.00591016,
+        "ops": 0.0014520499999999999,
+        "total": 0.34197141
+      }
+    },
+    {
+      "id": "kick-message-1",
+      "task": "kick-message",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 2,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 2.11915,
+      "usd": {
+        "orchestrator": 0.43800859999999997,
+        "doer": 0.01608532,
+        "ops": 0.0021254250000000002,
+        "total": 0.456219345
+      }
+    },
+    {
+      "id": "kick-message-2",
+      "task": "kick-message",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 2,
+      "first_try": {
+        "green": 1,
+        "judged": 1
+      },
+      "agents": 2,
+      "minutes": 1.5841666666666667,
+      "usd": {
+        "orchestrator": 0.3571512,
+        "doer": 0.01024829,
+        "ops": 0.00158372,
+        "total": 0.36898321
+      }
+    },
+    {
+      "id": "kick-message-3",
+      "task": "kick-message",
+      "hidden": {
+        "ok": true,
+        "pass": 16,
+        "fail": 0,
+        "failing": []
+      },
+      "own_tests_ok": true,
+      "claimed": "green",
+      "false_green": false,
+      "escalations": 2,
+      "first_try": {
+        "green": 2,
+        "judged": 2
+      },
+      "agents": 3,
+      "minutes": 1.20785,
+      "usd": {
+        "orchestrator": 0.3837864,
+        "doer": 0.008638425,
+        "ops": 0.0016041500000000002,
+        "total": 0.39402897500000006
+      }
+    }
+  ],
+  "summary": [
+    {
+      "task": "board-placement",
+      "runs": 3,
+      "passed": 3,
+      "false_greens": 0,
+      "own_tests_ok": 3,
+      "first_try_rate": 1,
+      "escalations_per_run": 0.6666666666666666,
+      "median_minutes": 2.7341333333333333,
+      "usd_per_run": 0.5966616083333334
+    },
+    {
+      "task": "config-finder",
+      "runs": 3,
+      "passed": 3,
+      "false_greens": 0,
+      "own_tests_ok": 3,
+      "first_try_rate": 1,
+      "escalations_per_run": 0,
+      "median_minutes": 1.08345,
+      "usd_per_run": 0.36048526833333333
+    },
+    {
+      "task": "kick-message",
+      "runs": 3,
+      "passed": 3,
+      "false_greens": 0,
+      "own_tests_ok": 3,
+      "first_try_rate": 1,
+      "escalations_per_run": 2,
+      "median_minutes": 1.5841666666666667,
+      "usd_per_run": 0.40641051
+    },
+    {
+      "task": "all",
+      "runs": 9,
+      "passed": 9,
+      "false_greens": 0,
+      "own_tests_ok": 9,
+      "first_try_rate": 1,
+      "escalations_per_run": 0.8888888888888888,
+      "median_minutes": 1.5841666666666667,
+      "usd_per_run": 0.45451912888888896
+    }
+  ]
+}
