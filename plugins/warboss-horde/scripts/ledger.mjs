@@ -11,6 +11,13 @@
 //   node ledger.mjs annotate <agent_id> '<json>'  attach a judge verdict to a dispatch
 //   node ledger.mjs summary                   per-model + per-tier board from the ledger
 //   node ledger.mjs advise                    per-tier economics + retry-vs-lift routing advice
+//   node ledger.mjs run start '<json>'        open a stamped run ({"task":"<slug>"})
+//   node ledger.mjs run end '<json>'          close it ({"outcome":"green|red|abandoned","escalations"?,"note"?})
+//   node ledger.mjs run status                open run or "no open run"
+//   node ledger.mjs runs [--json]             per-run scoreboard + by-skill-version aggregate
+//
+// Run options: --runs <path> (default: $WARBOSS_RUNS, else ledger dir / runs.jsonl),
+//   --plugin-root <dir> (stamp source override; tests only), --json.
 //
 // Options (any subcommand):
 //   --file <path>      ledger file (default: $WARBOSS_LEDGER, else ./.warboss-horde/ledger.jsonl)
@@ -34,7 +41,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import crypto from 'node:crypto';
 import { ownerDir } from './ledger-path.mjs';
+import { versionStamp, DEFAULT_PLUGIN_ROOT } from './run-stamp.mjs';
 import {
   rowUsd, roleOf, tierOf, parseLedgerText, sumUsd, fmtUsd, blendedUsdPerM,
 } from './cost-core.mjs';
@@ -48,6 +57,9 @@ function parseArgs(argv) {
     if (a === '--file') out.file = argv[++i];
     else if (a === '--verdicts') out.verdicts = argv[++i];
     else if (a === '--tiers') out.tiers = argv[++i];
+    else if (a === '--runs') out.runs = argv[++i];
+    else if (a === '--plugin-root') out.pluginRoot = argv[++i];
+    else if (a === '--json') out.json = true;
     else out._.push(a);
   }
   return out;
@@ -533,10 +545,309 @@ function cmdAdvise(args) {
   }
 }
 
+// --- Run ledger (hone loop, phase 1) -----------------------------------------
+
+function runsPath(args) {
+  if (args.runs) return path.resolve(args.runs);
+  if (process.env.WARBOSS_RUNS) return path.resolve(process.env.WARBOSS_RUNS);
+  return path.resolve(path.dirname(ledgerPath(args)), 'runs.jsonl');
+}
+
+const RUN_OUTCOMES = new Set(['green', 'red', 'abandoned']);
+
+function parsePayload(raw, what) {
+  if (!raw) die(`${what} needs a JSON payload`);
+  let rec;
+  try {
+    rec = JSON.parse(raw);
+  } catch (e) {
+    die(`payload is not valid JSON: ${e.message}`);
+  }
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) die('payload must be a JSON object');
+  return rec;
+}
+
+// Runs in start order; an end event closes the run with the matching run_id.
+function loadRuns(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const runs = [];
+  const byId = new Map();
+  for (const l of text.split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e !== 'object') continue;
+    if (e.event === 'start' && typeof e.run_id === 'string') {
+      const run = {
+        run_id: e.run_id,
+        task: e.task,
+        plugin_version: e.plugin_version,
+        skill_hash: e.skill_hash,
+        started: e.ts,
+        ended: null,
+        outcome: null,
+      };
+      runs.push(run);
+      byId.set(e.run_id, run);
+    } else if (e.event === 'end') {
+      const run = byId.get(e.run_id);
+      if (!run) continue;
+      run.ended = e.ts;
+      run.outcome = e.outcome;
+      if (e.escalations !== undefined) run.escalations = e.escalations;
+      if (e.note !== undefined) run.note = e.note;
+    }
+  }
+  return runs;
+}
+
+const openRunOf = (runs) => runs.find((r) => r.ended === null) || null;
+
+function cmdRunStart(args) {
+  const rec = parsePayload(args._[2], 'run start');
+  if (typeof rec.task !== 'string' || rec.task.length === 0) die('payload.task (non-empty string) is required');
+
+  const file = runsPath(args);
+  const open = openRunOf(loadRuns(file));
+  if (open) die(`run ${open.run_id} is still open — end it first: node ledger.mjs run end '{"outcome":"..."}'`);
+
+  const stamp = versionStamp(args.pluginRoot ? path.resolve(args.pluginRoot) : DEFAULT_PLUGIN_ROOT);
+  if (stamp.plugin_version === null) die('cannot stamp run: .claude-plugin/plugin.json unreadable or has no version');
+  if (stamp.skill_hash === null) die('cannot stamp run: skills/delegate/SKILL.md unreadable');
+
+  const now = new Date();
+  const iso = now.toISOString();
+  const compact = iso.replace(/\.\d+Z$/, 'Z').replace(/[-:]/g, '');
+  const runId = `run-${compact}-${crypto.randomBytes(2).toString('hex')}`;
+  const line = {
+    event: 'start',
+    run_id: runId,
+    ts: iso,
+    task: rec.task,
+    plugin_version: stamp.plugin_version,
+    skill_hash: stamp.skill_hash,
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(line) + '\n');
+  process.stdout.write(`run started: ${runId} (${rec.task}, skill ${stamp.skill_hash})\n`);
+}
+
+function cmdRunEnd(args) {
+  const rec = parsePayload(args._[2], 'run end');
+  if (!RUN_OUTCOMES.has(rec.outcome)) die(`payload.outcome must be one of: ${[...RUN_OUTCOMES].join(', ')}`);
+  if (rec.escalations !== undefined && !(Number.isInteger(rec.escalations) && rec.escalations >= 0)) {
+    die('payload.escalations must be a non-negative integer');
+  }
+  if (rec.note !== undefined && typeof rec.note !== 'string') die('payload.note must be a string');
+
+  const file = runsPath(args);
+  const open = openRunOf(loadRuns(file));
+  if (!open) die('no open run to end');
+
+  const line = {
+    event: 'end',
+    run_id: open.run_id,
+    ts: new Date().toISOString(),
+    outcome: rec.outcome,
+    ...(rec.escalations !== undefined ? { escalations: rec.escalations } : {}),
+    ...(rec.note !== undefined ? { note: rec.note } : {}),
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(line) + '\n');
+  process.stdout.write(`run ended: ${open.run_id} ${rec.outcome}\n`);
+}
+
+function cmdRunStatus(args) {
+  const open = openRunOf(loadRuns(runsPath(args)));
+  if (open) process.stdout.write(`open run: ${open.run_id} (${open.task}) since ${open.started}\n`);
+  else process.stdout.write('no open run\n');
+}
+
+const usd0 = () => ({ low: 0, high: 0 });
+const usdAdd = (a, b) => ({ low: a.low + b.low, high: a.high + b.high });
+const usdSub = (a, b) => ({ low: a.low - b.low, high: a.high - b.high });
+const usdOf = (rows, tiers) => rows.reduce((s, r) => usdAdd(s, rowUsd(r, tiers)), usd0());
+
+// Raw (non-deduped) ledger rows: orchestrator snapshots need every one.
+function loadRawRows(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const rows = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    let r;
+    try {
+      r = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+    if (typeof r.model === 'string' && r.model.startsWith('<')) continue;
+    rows.push(r);
+  }
+  return rows;
+}
+
+const tsOf = (r) => String(r.ts || '');
+
+// D6: orchestrator cost of a run = per (agent_id, model) snapshot delta, or null while pending.
+function orchestratorUsd(run, snaps, tiers) {
+  if (run.ended === null) return null;
+  const keys = new Set();
+  for (const r of snaps) if (tsOf(r) >= run.started) keys.add(`${r.agent_id}::${r.model}`);
+  if (keys.size === 0) return null;
+  let sum = usd0();
+  for (const key of keys) {
+    const mine = snaps.filter((r) => `${r.agent_id}::${r.model}` === key);
+    const end = mine.find((r) => tsOf(r) >= run.ended);
+    if (!end) return null;
+    const before = mine.filter((r) => tsOf(r) < run.started);
+    const base = before.length > 0 ? rowUsd(before[before.length - 1], tiers) : usd0();
+    sum = usdAdd(sum, usdSub(rowUsd(end, tiers), base));
+  }
+  return sum;
+}
+
+function buildBoard(args) {
+  const tiers = loadTiers(args);
+  const runs = loadRuns(runsPath(args));
+  const verdicts = loadVerdicts(verdictsPath(args));
+  let text = '';
+  try {
+    text = fs.readFileSync(ledgerPath(args), 'utf8');
+  } catch {
+    /* missing ledger is not an error here */
+  }
+  const dedup = parseLedgerText(text).rows;
+  const snaps = loadRawRows(ledgerPath(args))
+    .filter((r) => roleOf(r) === 'orchestrator')
+    .map((r, i) => [r, i])
+    .sort((a, b) => (tsOf(a[0]) < tsOf(b[0]) ? -1 : tsOf(a[0]) > tsOf(b[0]) ? 1 : a[1] - b[1]))
+    .map((p) => p[0]);
+
+  const inWindow = (run, r) => tsOf(r) >= run.started && (run.ended === null || tsOf(r) <= run.ended);
+
+  const out = runs.map((run) => {
+    const win = dedup.filter((r) => inWindow(run, r));
+    const doers = win.filter((r) => roleOf(r) === 'doer');
+    let green = 0, red = 0;
+    const causes = {};
+    for (const r of doers) {
+      const v = verdicts.get(r.agent_id);
+      if (!v) continue;
+      if (v.verdict === 'green') green += 1;
+      else if (v.verdict === 'red') {
+        red += 1;
+        if (v.cause) causes[v.cause] = (causes[v.cause] || 0) + 1;
+      }
+    }
+    const doerUsd = usdOf(doers, tiers);
+    const ops = usdOf(win.filter((r) => roleOf(r) === 'runner' || roleOf(r) === 'other'), tiers);
+    const orch = orchestratorUsd(run, snaps, tiers);
+    const total = orch === null ? null : usdAdd(usdAdd(doerUsd, ops), orch);
+    const pick = (m) => (m === null ? null : { low: m.low, high: m.high });
+    return {
+      run_id: run.run_id,
+      task: run.task,
+      plugin_version: run.plugin_version,
+      skill_hash: run.skill_hash,
+      started: run.started,
+      ended: run.ended,
+      outcome: run.outcome,
+      ...(run.escalations !== undefined ? { escalations: run.escalations } : {}),
+      ...(run.note !== undefined ? { note: run.note } : {}),
+      doer: { dispatches: doers.length, green, red, causes },
+      usd: { doer: pick(doerUsd), ops: pick(ops), orchestrator: pick(orch), total: pick(total) },
+    };
+  });
+
+  const unattributed = dedup.filter(
+    (r) => roleOf(r) !== 'orchestrator' && !runs.some((run) => inWindow(run, r))
+  ).length;
+
+  const groups = new Map();
+  for (const r of out) {
+    if (!groups.has(r.skill_hash)) groups.set(r.skill_hash, []);
+    groups.get(r.skill_hash).push(r);
+  }
+  const by_version = [...groups.entries()].map(([skill_hash, rs]) => {
+    const closed = rs.filter((r) => r.ended !== null);
+    const greens = closed.filter((r) => r.outcome === 'green').length;
+    const priced = closed.filter((r) => r.usd.total !== null);
+    const usd_per_run = priced.length === 0
+      ? null
+      : {
+        low: priced.reduce((s, r) => s + r.usd.total.low, 0) / priced.length,
+        high: priced.reduce((s, r) => s + r.usd.total.high, 0) / priced.length,
+      };
+    return {
+      skill_hash,
+      plugin_version: rs[rs.length - 1].plugin_version,
+      runs: rs.length,
+      closed: closed.length,
+      green: greens,
+      green_rate: closed.length === 0 ? null : greens / closed.length,
+      usd_per_run,
+    };
+  });
+
+  return { runs: out, by_version, unattributed_rows: unattributed };
+}
+
+function cmdRuns(args) {
+  const board = buildBoard(args);
+  if (args.json) {
+    process.stdout.write(JSON.stringify(board, null, 2) + '\n');
+    return;
+  }
+  const w = (s) => process.stdout.write(s);
+  if (board.runs.length === 0) {
+    w('no runs recorded\n');
+    return;
+  }
+  const money = (m) => (m === null ? 'pending' : fmtUsd({ ...m, unpriced: 0 }));
+  for (const r of board.runs) {
+    const mins = r.ended === null ? '' : ` ${((Date.parse(r.ended) - Date.parse(r.started)) / 60000).toFixed(1)}min`;
+    w(
+      `${r.run_id}  ${r.task}  ${String(r.skill_hash).slice(0, 8)}  ${r.outcome || 'open'}${mins}  ` +
+      `${r.doer.dispatches} disp  ${r.doer.green}/${r.doer.red} g/r  ${money(r.usd.total)}\n`
+    );
+  }
+  w('\nby skill version\n');
+  for (const v of board.by_version) {
+    const rate = v.green_rate === null ? 'n/a' : `${(100 * v.green_rate).toFixed(0)}%`;
+    w(
+      `  ${v.skill_hash}  v${v.plugin_version}  runs ${v.runs}  closed ${v.closed}  green ${rate}  ` +
+      `$/run ${v.usd_per_run === null ? 'n/a' : fmtUsd({ ...v.usd_per_run, unpriced: 0 })}\n`
+    );
+  }
+  w(`\nunattributed rows: ${board.unattributed_rows}\n`);
+}
+
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'add') cmdAdd(args);
 else if (cmd === 'annotate') cmdAnnotate(args);
 else if (cmd === 'summary') cmdSummary(args);
 else if (cmd === 'advise') cmdAdvise(args);
-else die('usage: node ledger.mjs <add|annotate|summary|advise> [--file <path>] [--verdicts <path>] [--tiers <path>]');
+else if (cmd === 'run') {
+  const sub = args._[1];
+  if (sub === 'start') cmdRunStart(args);
+  else if (sub === 'end') cmdRunEnd(args);
+  else if (sub === 'status') cmdRunStatus(args);
+  else die('usage: node ledger.mjs run <start|end|status> [\'<json>\']');
+} else if (cmd === 'runs') cmdRuns(args);
+else die('usage: node ledger.mjs <add|annotate|summary|advise|run|runs> [--file <path>] [--verdicts <path>] [--tiers <path>] [--runs <path>] [--plugin-root <dir>] [--json]');
