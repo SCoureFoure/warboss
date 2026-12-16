@@ -61,6 +61,15 @@ test('structure: the phase list is unchanged (prework is additive, not a new run
   assert.deepEqual(headings, EXPECTED_HEADINGS);
 });
 
+test('hone-loop AC20: a run is opened at Step 0 and closed with an outcome at Step 7', () => {
+  assert.ok(step(0).includes('ledger.mjs" run start'), 'Step 0 must open a run');
+  const s7 = step(8);
+  assert.ok(s7.includes('ledger.mjs" run end'), 'Step 7 must close the run');
+  for (const outcome of ['green', 'red', 'abandoned']) {
+    assert.ok(s7.includes(`\`${outcome}\``), `Step 7 must name outcome ${outcome}`);
+  }
+});
+
 test('A: fog register — the sharpness gate', () => {
   assert.ok(flatSkill.includes('stateable, not answerable'), 'fog gate phrase missing');
   assert.ok(flatSkill.includes('Pre-slicing fog'), 'the named failure mode is missing');

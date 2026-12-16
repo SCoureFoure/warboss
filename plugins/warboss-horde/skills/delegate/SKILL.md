@@ -24,6 +24,12 @@ A rung may carry a `match` list of every model id serving its band. A model on n
 
 Default ladder (only if config unreadable): LOW=`haiku` (dispatch), MID=`sonnet` (dispatch), HIGH=`opus` (orchestrator / you).
 
+**Open a run** when you accept the task, so its cost and outcome are scored against this skill version:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" run start '{"task":"<slug>"}'
+```
+
 Off the ladder sits one **mechanism rung**: the `runner` subagent (pinned cheap, Bash-capable). Execution carries no residual entropy; it keeps decided commands out of your fat context (Step 5, ops rule).
 
 ## Step 0.5 — Is there a membrane? (classify each slice's verify_kind)
@@ -170,6 +176,14 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" add '{"task":"<slug>","slice":"<
 ```
 
 `model` and `tokens` required. Both paths write the same ledger; `/cost` or the Anthropic console is ground truth.
+
+**Close the run** when the task finishes. Outcome is `green` (verify passed, work delivered), `red` (ended without a
+passing verify) or `abandoned` (stopped or escalated first); `escalations` counts the fiat questions you surfaced:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" run end '{"outcome":"green","escalations":0}'
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" runs     # per-run board + per-skill-version scoreboard
+```
 
 ## The ops rule (delegation does not end when the build ends)
 
