@@ -249,13 +249,13 @@ for (const [label, root] of [
 
 // --- runs board --------------------------------------------------------------
 
-test('AC10: rows are attributed by time window; outside rows are unattributed', () => {
+test('AC10: rows are attributed by time window; later outside rows are unattributed', () => {
   const fx = fixture();
   writeLines(fx.runs, [startEv('run-a', T(1)), endEv('run-a', T(3))]);
   writeLines(fx.ledger, [doer('d0', T(0)), doer('d2', T(2)), doer('d4', T(4)), orch(T(5), 100)]);
   const b = board(fx);
   assert.equal(runOf(b, 'run-a').doer.dispatches, 1);
-  assert.equal(b.unattributed_rows, 2);
+  assert.equal(b.unattributed_rows, 1, 'd4 only: d0 predates the first recorded run');
 });
 
 test('AC11: window bounds are inclusive', () => {

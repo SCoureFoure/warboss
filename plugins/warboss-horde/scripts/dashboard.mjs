@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 import { rowUsd, roleOf, tierOf, parseLedgerText, sumUsd, fmtUsd } from './cost-core.mjs';
+import { discoverHordes } from './discover.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
@@ -49,42 +50,18 @@ function die(msg) {
 
 // --- discovery --------------------------------------------------------------
 
-const SKIP_DIRS = new Set(['node_modules', '.git', '.worktrees', 'worktrees']);
-
-// Walk `root` for every `.warboss-horde/ledger.jsonl`. Each hit is one project,
+// Every discovered `.warboss-horde` that holds a `ledger.jsonl` (walk lives in
+// discover.mjs, shared with `ledger.mjs runs --root`). Each hit is one project,
 // named by the directory that owns the `.warboss-horde` folder (root → '.').
 function discoverLedgers(root) {
-  const found = [];
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      if (SKIP_DIRS.has(e.name)) continue;
-      const full = path.join(dir, e.name);
-      if (e.name === '.warboss-horde') {
-        const ledger = path.join(full, 'ledger.jsonl');
-        if (fs.existsSync(ledger)) {
-          const projDir = dir;
-          const rel = path.relative(root, projDir) || '.';
-          found.push({
-            project: rel.split(path.sep).join('/'),
-            dir: projDir,
-            ledgerFile: ledger,
-            verdictsFile: path.join(full, 'verdicts.jsonl'),
-          });
-        }
-        continue; // don't descend into .warboss-horde
-      }
-      walk(full);
-    }
-  };
-  walk(root);
-  return found.sort((a, b) => (a.project === '.' ? -1 : b.project === '.' ? 1 : a.project.localeCompare(b.project)));
+  return discoverHordes(root)
+    .filter((h) => fs.existsSync(path.join(h.hordeDir, 'ledger.jsonl')))
+    .map((h) => ({
+      project: h.project,
+      dir: h.dir,
+      ledgerFile: path.join(h.hordeDir, 'ledger.jsonl'),
+      verdictsFile: path.join(h.hordeDir, 'verdicts.jsonl'),
+    }));
 }
 
 // --- parsing ----------------------------------------------------------------

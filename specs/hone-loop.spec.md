@@ -1,6 +1,6 @@
 # Spec — Hone loop: the delegate skill improves from its own run outputs
 
-> Status: active (phase 1) · planned (phases 2–5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
+> Status: active (phases 1, 1.1, 1.2) · planned (phases 2–5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
 > Source of truth for how a delegate run is recorded, versioned and scored, so changes to the delegate skill can be judged against data.
 
 ## Requirement
@@ -26,6 +26,8 @@ builds that scoreboard and nothing else.
 | Phase | Adds | Gate to start | Status |
 | --- | --- | --- | --- |
 | 1 | Run ledger: `run start` / `run end`, version stamp, `runs` board | — | **this spec, built** |
+| 1.1 | Cross-repo board: `runs --root <dir>` merges the boards of every repo under a directory | phase 1 shipped | **this spec, built** |
+| 1.2 | Scorecard: owner-reported defects, and quality / owner time / efficiency per skill version | phase 1.1 shipped | **this spec, built** |
 | 2 | Lessons log: one rule per escaped defect, scoped to delegate, read at Step 3 | ≥ 5 closed runs on the phase-1 board | planned |
 | 3 | Eval battery: frozen tasks + hidden verify, K ≥ 3 runs per version | phase 2 shipped | planned |
 | 4 | `/delegate-retro`: ≤ 5 proposals, before/after on the battery, owner approval, CHANGELOG, lesson promotion | phase 3 battery has ≥ 3 tasks | planned |
@@ -70,7 +72,7 @@ an owner question).
 - **D5 `intent` — attribution by time window, not by stamping rows.** A ledger row belongs to run R when
   `R.started ≤ row.ts ≤ R.ended` (ISO strings, lexical compare; an open run has no upper bound). The meters stay
   unchanged. A non-orchestrator row outside every window is counted as **unattributed**, so gaps in run
-  discipline are visible. Orchestrator rows are cumulative snapshots that span runs, so they are never unattributed;
+  discipline are visible. Only rows at or after the first recorded run on the board count (D17). Orchestrator rows are cumulative snapshots that span runs, so they are never unattributed;
   D6 prices them.
 - **D6 `intent` — orchestrator cost is a turn-granular delta.** The orchestrator meter appends a cumulative snapshot
   per turn. For each orchestrator `(agent_id, model)` with a snapshot at or after `started`:
@@ -92,21 +94,53 @@ an owner question).
 - **D10 `intent` — file location.** `runs.jsonl` sits beside the ledger, resolved like `verdicts.jsonl`:
   `--runs <path>`, else `$WARBOSS_RUNS`, else `<ledger dir>/runs.jsonl`. `--plugin-root <dir>` overrides the stamp
   source (tests only).
+- **D11 `intent` — one board over many repos, attribution still per repo.** Delegation happens in many repos and each
+  has its own `runs.jsonl`, so a single-repo board cannot score a skill version. `runs --root <dir>` finds every
+  `.warboss-horde/` directory under `<dir>` that holds a `runs.jsonl` or a `ledger.jsonl`, builds each repo's board from
+  that repo's own three files, and merges the results. A ledger row is only ever matched against runs of its own
+  repo: windows in two repos can overlap. `by_version` is computed once, over the merged runs. Discovery uses the
+  same walk and the same skipped directories as `dashboard.mjs` (shared `scripts/discover.mjs`).
+- **D12 `fiat` — the cross-repo board is opt-in.** Without `--root`, `runs` reads the current repo only and its output
+  is unchanged. There is no default root, because the plugin cannot know where a user keeps their repos.
+- **D13 `intent` — `--root` fails closed.** It is only valid with `runs`, and it cannot be combined with `--file`,
+  `--runs` or `--verdicts`. `WARBOSS_LEDGER`, `WARBOSS_RUNS` and `WARBOSS_VERDICTS` are ignored under `--root`: each
+  names one file and would make every repo read the same one.
+- **D14 `intent` — a scorecard, never one score.** The board reports three groups per skill version, in this order:
+  quality, owner time, efficiency. They are never combined into one number, because a blend lets savings hide a
+  quality loss. A skill change that lowers quality is rejected whatever it saves.
+- **D15 `intent` — a defect is owner-reported and belongs to a green run.** `green` only proves that the verify passed.
+  `run defect` records something the owner found wrong afterwards. The WARBOSS never logs a defect it inferred by
+  itself. A run that is open, `red` or `abandoned` has no escaped defect, so those are refused. A defect can be
+  logged while another run is open, because the fix is often its own run.
+- **D16 `fiat` — aggregate definitions.** All are over closed runs. `clean_green_rate` = green runs with no defect /
+  closed runs. `first_try_rate` = green verdicts with `round: 1` / all verdicts with `round: 1`. `escalations_per_run`
+  is the mean over runs that recorded `escalations`. `median_minutes` is a median, because one run left open over a
+  break would dominate a mean. Each is `null` when its denominator is zero.
+- **D17 `intent` — unattributed counts start with the first recorded run.** Rows older than the earliest `started` on
+  the board predate run tracking and say nothing about run discipline. Under `--root` the cutoff is the earliest
+  `started` over all repos, so a repo that delegates and never opens a run still shows up. With no runs the count is 0.
 
 ## Interface
 
 ```
 node ledger.mjs run start '{"task":"<slug>"}'      # prints the new run_id
 node ledger.mjs run end '{"outcome":"green","escalations":1}'
+node ledger.mjs run defect '{"run_id":"latest","what":"<what broke>"}'
 node ledger.mjs run status                         # open run or "no open run"; exit 0
 node ledger.mjs runs [--json]
+node ledger.mjs runs --root <dir> [--json]         # merged board of every repo under <dir>
 ```
+
+`discover.mjs` exports `discoverHordes(root) → [{ project, dir, hordeDir }]`, one entry per `.warboss-horde/`
+directory under `root`. Under `--root`, each run in the `runs --json` output also carries `"project"`: the repo path
+relative to `<dir>` with `/` separators, or `.` for `<dir>` itself. Merged runs are ordered by `started`.
 
 `runs.jsonl` events:
 
 ```
 {"event":"start","run_id":"run-…","ts":"<iso>","task":"…","plugin_version":"0.7.0","skill_hash":"<12 hex>"}
 {"event":"end","run_id":"run-…","ts":"<iso>","outcome":"green","escalations":1}
+{"event":"defect","run_id":"run-…","ts":"<iso>","what":"…"}
 ```
 
 `run-stamp.mjs` exports `versionStamp(pluginRoot) → { plugin_version: string|null, skill_hash: string|null }`.
@@ -118,11 +152,16 @@ node ledger.mjs runs [--json]
   "runs": [{
     "run_id", "task", "plugin_version", "skill_hash",
     "started", "ended": iso|null, "outcome": enum|null, "escalations"?: n, "note"?: s,
-    "doer": { "dispatches", "green", "red", "causes": { "<cause>": n } },
+    "doer": { "dispatches", "green", "red", "causes": { "<cause>": n },
+              "first_try": { "green": n, "judged": n } },
+    "defects": [{ "ts", "what" }],
     "usd": { "doer": {low,high}, "ops": {low,high}, "orchestrator": {low,high}|null, "total": {low,high}|null }
   }],
   "by_version": [{ "skill_hash", "plugin_version", "runs", "closed", "green",
-                   "green_rate": n|null, "usd_per_run": {low,high}|null }],
+                   "green_rate": n|null, "clean_green_rate": n|null, "first_try_rate": n|null, "defects": n,
+                   "escalations_per_run": n|null, "median_minutes": n|null,
+                   "usd_per_run": {low,high}|null,
+                   "usd_split": { "orchestrator": {low,high}, "doer": {low,high}, "ops": {low,high} }|null }],
   "unattributed_rows": n
 }
 ```
@@ -152,7 +191,7 @@ closed runs whose total is not null (null when there are none). `by_version` gro
 9. **AC9 — no stamp, no run.** With `--plugin-root` pointing at a directory without `skills/delegate/SKILL.md` (or
    without `.claude-plugin/plugin.json`), `run start` exits 1 and appends nothing. (D3)
 10. **AC10 — window attribution.** Given run R with `started=T1`, `ended=T3`, doer rows at T0 < T1, T2 inside, and
-    T4 > T3: `runs --json` counts only the T2 row in R's `doer.dispatches`, and `unattributed_rows` counts T0 and T4. (D5)
+    T4 > T3: `runs --json` counts only the T2 row in R's `doer.dispatches`, and `unattributed_rows` counts T4 only. (D5, D17)
 11. **AC11 — window bounds are inclusive.** A doer row with `ts == started` and one with `ts == ended` both belong
     to R. (D5)
 12. **AC12 — verdicts join.** Given two doer rows in R, one annotated green and one annotated red with
@@ -175,9 +214,45 @@ closed runs whose total is not null (null when there are none). `by_version` gro
     `no runs recorded` and exits 0.
 20. **AC20 — doctrine.** The delegate SKILL.md tells the WARBOSS to call `run start` when a task is accepted and
     `run end` with an outcome when it finishes. (`delegate-doctrine.test.mjs`)
+21. **AC21 — merged board.** Given repos `a` and `b/c` under root R, each with a `runs.jsonl`, `runs --root R --json`
+    lists the runs of both, ordered by `started`, with `project` `"a"` and `"b/c"`. (D11)
+22. **AC22 — no cross-repo attribution.** Given overlapping run windows in `a` and `b`, a doer row in `a`'s ledger
+    counts only for `a`'s run. A row in `b`'s ledger that is outside `b`'s window and inside `a`'s window is
+    unattributed. (D11)
+23. **AC23 — versions merge.** One green closed run under hash H in `a` and one red closed run under H in `b` give one
+    `by_version` entry for H with `runs=2`, `closed=2`, `green_rate=0.5`, and `usd_per_run` the mean of both totals. (D11)
+24. **AC24 — partial repos.** A repo with a ledger and no `runs.jsonl` adds its non-orchestrator rows to
+    `unattributed_rows`. A repo with a `runs.jsonl` and no ledger still shows its runs, with 0 dispatches. (D11)
+25. **AC25 — misuse is refused.** `--root` with `--file`, `--runs` or `--verdicts`; `--root` with no value; `--root` naming a
+    path that is not a directory; `--root` on any command other than `runs`: exit 1, empty stdout, nothing written. (D13)
+26. **AC26 — env overrides ignored under `--root`.** With `WARBOSS_LEDGER`, `WARBOSS_RUNS` and `WARBOSS_VERDICTS` all
+    pointing at other files, `runs --root R` still reads each repo's own files. (D13)
+27. **AC27 — human cross-repo board.** `runs --root R` prints each run_id on a line that also holds its project. With
+    no runs under R it prints `no runs recorded` and exits 0. (D9, D11)
+28. **AC28 — discovery skips.** `discoverHordes` does not enter `node_modules`, `.git`, `.worktrees`, `worktrees`, or a
+    `.warboss-horde` directory. (D11)
+29. **AC29 — single-repo board unchanged.** Without `--root`, runs carry no `project` key. (D12)
+30. **AC30 — log a defect.** Given a closed green run, `run defect '{"run_id":"<id>","what":"w"}'` exits 0 and appends
+    one `defect` event with that run_id, an ISO `ts` and `what`. `"latest"` resolves to the green run with the latest
+    `ended`, skipping red, abandoned and open runs. It works while another run is open, and that run stays open. (D15)
+31. **AC31 — bad defects are refused.** Missing or empty `what`, missing `run_id`, unknown `run_id`, a run that is open, red or
+    abandoned, `latest` with no green run, or invalid JSON: exit 1, nothing appended. (D15)
+32. **AC32 — per-run quality.** A run lists its `defects` in logged order, `[]` when none, and counts `first_try` from
+    verdicts with `round: 1` only. (D15, D16)
+33. **AC33 — scorecard aggregates.** `by_version` reports the D16 fields over closed runs only, `defects` as a total, and
+    `usd_split` as means over the same runs as `usd_per_run`, so its three parts sum to it. A version with only open
+    runs has `null` for every rate, mean, median and split, and `defects: 0`. (D16)
+34. **AC34 — unattributed cutoff.** Rows before the earliest `started` on the board are not counted, under `--root` the
+    earliest over all repos. A row at exactly that time inside no window counts. With no runs, the count is 0. (D17)
+35. **AC35 — human scorecard.** Each version prints `quality`, `your time` and `efficiency` lines, in that order. A run
+    with defects says so on its line. (D14)
+36. **AC36 — defect doctrine.** Step 7 of the delegate SKILL.md gives the `run defect` command and limits it to defects the
+    user reports. (D15, `delegate-doctrine.test.mjs`)
 
 ## Verifies-with
 
 - Tests: `plugins/warboss-horde/test/run-ledger.test.mjs` — AC1–AC19.
-  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20.
+  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36.
+  `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
+  `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.

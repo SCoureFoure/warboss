@@ -70,6 +70,12 @@ test('hone-loop AC20: a run is opened at Step 0 and closed with an outcome at St
   }
 });
 
+test('hone-loop AC36: Step 7 logs owner-reported defects, and only those', () => {
+  const s7 = step(8);
+  assert.ok(s7.includes('ledger.mjs" run defect'), 'Step 7 must give the defect command');
+  assert.ok(s7.includes('Only defects the user reports'), 'self-inferred defects must be excluded');
+});
+
 test('A: fog register — the sharpness gate', () => {
   assert.ok(flatSkill.includes('stateable, not answerable'), 'fog gate phrase missing');
   assert.ok(flatSkill.includes('Pre-slicing fog'), 'the named failure mode is missing');

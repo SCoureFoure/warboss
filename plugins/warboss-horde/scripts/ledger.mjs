@@ -13,11 +13,14 @@
 //   node ledger.mjs advise                    per-tier economics + retry-vs-lift routing advice
 //   node ledger.mjs run start '<json>'        open a stamped run ({"task":"<slug>"})
 //   node ledger.mjs run end '<json>'          close it ({"outcome":"green|red|abandoned","escalations"?,"note"?})
+//   node ledger.mjs run defect '<json>'       log a defect the owner found in a green run ({"run_id":"<id>|latest","what":"..."})
 //   node ledger.mjs run status                open run or "no open run"
-//   node ledger.mjs runs [--json]             per-run scoreboard + by-skill-version aggregate
+//   node ledger.mjs runs [--json]             per-run board + per-skill-version scorecard
+//   node ledger.mjs runs --root <dir> [--json]  merged board of every repo under <dir>
 //
 // Run options: --runs <path> (default: $WARBOSS_RUNS, else ledger dir / runs.jsonl),
 //   --plugin-root <dir> (stamp source override; tests only), --json.
+//   --root <dir> (runs only; not with --file/--runs/--verdicts; ignores WARBOSS_* file overrides).
 //
 // Options (any subcommand):
 //   --file <path>      ledger file (default: $WARBOSS_LEDGER, else ./.warboss-horde/ledger.jsonl)
@@ -47,6 +50,7 @@ import { versionStamp, DEFAULT_PLUGIN_ROOT } from './run-stamp.mjs';
 import {
   rowUsd, roleOf, tierOf, parseLedgerText, sumUsd, fmtUsd, blendedUsdPerM,
 } from './cost-core.mjs';
+import { discoverHordes } from './discover.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
@@ -59,6 +63,7 @@ function parseArgs(argv) {
     else if (a === '--tiers') out.tiers = argv[++i];
     else if (a === '--runs') out.runs = argv[++i];
     else if (a === '--plugin-root') out.pluginRoot = argv[++i];
+    else if (a === '--root') out.root = argv[++i] ?? '';
     else if (a === '--json') out.json = true;
     else out._.push(a);
   }
@@ -93,6 +98,24 @@ const ladderOf = (tiers) => (Array.isArray(tiers.ladder) ? tiers.ladder : []);
 function die(msg) {
   process.stderr.write(`ledger: ${msg}\n`);
   process.exit(1);
+}
+
+// --root is a read-only merged board: refuse any combination that would mix in
+// single-file overrides, before anything is written to stdout.
+function checkRoot(args, cmd) {
+  if (args.root === undefined) return;
+  if (cmd !== 'runs') die("--root is only valid with 'runs'");
+  if (args.file !== undefined || args.runs !== undefined || args.verdicts !== undefined) {
+    die('--root cannot be combined with --file, --runs or --verdicts');
+  }
+  const isDir = (p) => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (args.root === '' || !isDir(path.resolve(args.root))) die('--root needs an existing directory');
 }
 
 function cmdAdd(args) {
@@ -595,6 +618,7 @@ function loadRuns(file) {
         started: e.ts,
         ended: null,
         outcome: null,
+        defects: [],
       };
       runs.push(run);
       byId.set(e.run_id, run);
@@ -605,6 +629,10 @@ function loadRuns(file) {
       run.outcome = e.outcome;
       if (e.escalations !== undefined) run.escalations = e.escalations;
       if (e.note !== undefined) run.note = e.note;
+    } else if (e.event === 'defect') {
+      const run = byId.get(e.run_id);
+      if (!run) continue;
+      run.defects.push({ ts: e.ts, what: e.what });
     }
   }
   return runs;
@@ -666,6 +694,38 @@ function cmdRunEnd(args) {
   process.stdout.write(`run ended: ${open.run_id} ${rec.outcome}\n`);
 }
 
+// Owner-reported escape: only a closed green run can have one. `latest` = newest green by end time.
+function cmdRunDefect(args) {
+  const rec = parsePayload(args._[2], 'run defect');
+  if (typeof rec.what !== 'string' || rec.what.length === 0) die('payload.what (non-empty string) is required');
+  if (typeof rec.run_id !== 'string' || rec.run_id.length === 0) die('payload.run_id (non-empty string) is required');
+
+  const file = runsPath(args);
+  const runs = loadRuns(file);
+  let run;
+  if (rec.run_id === 'latest') {
+    const greens = runs.filter((r) => r.outcome === 'green');
+    if (greens.length === 0) die('no green run to attach a defect to');
+    run = greens.reduce((a, b) => (b.ended > a.ended ? b : a));
+  } else {
+    run = runs.find((r) => r.run_id === rec.run_id);
+    if (!run) die(`no run with id ${rec.run_id}`);
+  }
+  if (run.ended === null || run.outcome !== 'green') {
+    die('only a closed green run can have an escaped defect');
+  }
+
+  const line = {
+    event: 'defect',
+    run_id: run.run_id,
+    ts: new Date().toISOString(),
+    what: rec.what,
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(line) + '\n');
+  process.stdout.write(`defect logged: ${run.run_id} (${run.task})\n`);
+}
+
 function cmdRunStatus(args) {
   const open = openRunOf(loadRuns(runsPath(args)));
   if (open) process.stdout.write(`open run: ${open.run_id} (${open.task}) since ${open.started}\n`);
@@ -721,18 +781,18 @@ function orchestratorUsd(run, snaps, tiers) {
   return sum;
 }
 
-function buildBoard(args) {
-  const tiers = loadTiers(args);
-  const runs = loadRuns(runsPath(args));
-  const verdicts = loadVerdicts(verdictsPath(args));
+// One repo's runs with attribution. files = absolute { runs, ledger, verdicts }.
+function repoBoard(files, tiers) {
+  const runs = loadRuns(files.runs);
+  const verdicts = loadVerdicts(files.verdicts);
   let text = '';
   try {
-    text = fs.readFileSync(ledgerPath(args), 'utf8');
+    text = fs.readFileSync(files.ledger, 'utf8');
   } catch {
     /* missing ledger is not an error here */
   }
   const dedup = parseLedgerText(text).rows;
-  const snaps = loadRawRows(ledgerPath(args))
+  const snaps = loadRawRows(files.ledger)
     .filter((r) => roleOf(r) === 'orchestrator')
     .map((r, i) => [r, i])
     .sort((a, b) => (tsOf(a[0]) < tsOf(b[0]) ? -1 : tsOf(a[0]) > tsOf(b[0]) ? 1 : a[1] - b[1]))
@@ -745,6 +805,8 @@ function buildBoard(args) {
     const doers = win.filter((r) => roleOf(r) === 'doer');
     let green = 0, red = 0;
     const causes = {};
+    // First-try = round-1 verdicts only; a verdict without a numeric round counts in neither.
+    let ftGreen = 0, ftJudged = 0;
     for (const r of doers) {
       const v = verdicts.get(r.agent_id);
       if (!v) continue;
@@ -752,6 +814,10 @@ function buildBoard(args) {
       else if (v.verdict === 'red') {
         red += 1;
         if (v.cause) causes[v.cause] = (causes[v.cause] || 0) + 1;
+      }
+      if (v.round === 1 && (v.verdict === 'green' || v.verdict === 'red')) {
+        ftJudged += 1;
+        if (v.verdict === 'green') ftGreen += 1;
       }
     }
     const doerUsd = usdOf(doers, tiers);
@@ -769,23 +835,50 @@ function buildBoard(args) {
       outcome: run.outcome,
       ...(run.escalations !== undefined ? { escalations: run.escalations } : {}),
       ...(run.note !== undefined ? { note: run.note } : {}),
-      doer: { dispatches: doers.length, green, red, causes },
+      doer: { dispatches: doers.length, green, red, causes, first_try: { green: ftGreen, judged: ftJudged } },
+      defects: run.defects,
       usd: { doer: pick(doerUsd), ops: pick(ops), orchestrator: pick(orch), total: pick(total) },
     };
   });
 
-  const unattributed = dedup.filter(
-    (r) => roleOf(r) !== 'orchestrator' && !runs.some((run) => inWindow(run, r))
-  ).length;
+  const outside = dedup
+    .filter((r) => roleOf(r) !== 'orchestrator' && !runs.some((run) => inWindow(run, r)))
+    .map(tsOf);
 
+  return { runs: out, outside };
+}
+
+// Rows count as unattributed only from the board's earliest run on (cutoff is board-wide).
+function unattributedSince(runs, outside) {
+  if (runs.length === 0) return 0;
+  const cutoff = runs.reduce((m, r) => (String(r.started) < m ? String(r.started) : m), String(runs[0].started));
+  return outside.filter((ts) => ts >= cutoff).length;
+}
+
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+
+// Per skill_hash aggregate over already-built run rows. Quality/time/efficiency
+// figures are over CLOSED runs only.
+function byVersion(runs) {
   const groups = new Map();
-  for (const r of out) {
+  for (const r of runs) {
     if (!groups.has(r.skill_hash)) groups.set(r.skill_hash, []);
     groups.get(r.skill_hash).push(r);
   }
-  const by_version = [...groups.entries()].map(([skill_hash, rs]) => {
+  return [...groups.entries()].map(([skill_hash, rs]) => {
     const closed = rs.filter((r) => r.ended !== null);
     const greens = closed.filter((r) => r.outcome === 'green').length;
+    const cleanGreens = closed.filter((r) => r.outcome === 'green' && r.defects.length === 0).length;
+    const ftGreen = closed.reduce((s, r) => s + r.doer.first_try.green, 0);
+    const ftJudged = closed.reduce((s, r) => s + r.doer.first_try.judged, 0);
+    const defects = closed.reduce((s, r) => s + r.defects.length, 0);
+    const escs = closed.filter((r) => r.escalations !== undefined).map((r) => r.escalations);
+    const minutes = closed.map((r) => (Date.parse(r.ended) - Date.parse(r.started)) / 60000);
     const priced = closed.filter((r) => r.usd.total !== null);
     const usd_per_run = priced.length === 0
       ? null
@@ -793,6 +886,10 @@ function buildBoard(args) {
         low: priced.reduce((s, r) => s + r.usd.total.low, 0) / priced.length,
         high: priced.reduce((s, r) => s + r.usd.total.high, 0) / priced.length,
       };
+    const part = (k) => ({
+      low: mean(priced.map((r) => r.usd[k].low)),
+      high: mean(priced.map((r) => r.usd[k].high)),
+    });
     return {
       skill_hash,
       plugin_version: rs[rs.length - 1].plugin_version,
@@ -800,11 +897,50 @@ function buildBoard(args) {
       closed: closed.length,
       green: greens,
       green_rate: closed.length === 0 ? null : greens / closed.length,
+      clean_green_rate: closed.length === 0 ? null : cleanGreens / closed.length,
+      first_try_rate: ftJudged === 0 ? null : ftGreen / ftJudged,
+      defects,
+      escalations_per_run: escs.length === 0 ? null : mean(escs),
+      median_minutes: closed.length === 0 ? null : median(minutes),
       usd_per_run,
+      usd_split: usd_per_run === null
+        ? null
+        : { orchestrator: part('orchestrator'), doer: part('doer'), ops: part('ops') },
     };
   });
+}
 
-  return { runs: out, by_version, unattributed_rows: unattributed };
+function buildBoard(args) {
+  const tiers = loadTiers(args);
+  if (args.root === undefined) {
+    const { runs, outside } = repoBoard(
+      { runs: runsPath(args), ledger: ledgerPath(args), verdicts: verdictsPath(args) },
+      tiers
+    );
+    return { runs, by_version: byVersion(runs), unattributed_rows: unattributedSince(runs, outside) };
+  }
+
+  // Under --root, WARBOSS_* overrides are ignored: each repo reads its own .warboss-horde/ files.
+  const root = path.resolve(args.root);
+  const merged = [];
+  const outside = [];
+  for (const entry of discoverHordes(root)) {
+    const board = repoBoard(
+      {
+        runs: path.join(entry.hordeDir, 'runs.jsonl'),
+        ledger: path.join(entry.hordeDir, 'ledger.jsonl'),
+        verdicts: path.join(entry.hordeDir, 'verdicts.jsonl'),
+      },
+      tiers
+    );
+    for (const r of board.runs) {
+      const { run_id, ...rest } = r;
+      merged.push({ run_id, project: entry.project, ...rest });
+    }
+    for (const ts of board.outside) outside.push(ts);
+  }
+  merged.sort((a, b) => (a.started < b.started ? -1 : a.started > b.started ? 1 : 0));
+  return { runs: merged, by_version: byVersion(merged), unattributed_rows: unattributedSince(merged, outside) };
 }
 
 function cmdRuns(args) {
@@ -819,26 +955,38 @@ function cmdRuns(args) {
     return;
   }
   const money = (m) => (m === null ? 'pending' : fmtUsd({ ...m, unpriced: 0 }));
+  const usd = (m) => (m === null ? 'n/a' : fmtUsd({ ...m, unpriced: 0 }));
+  const pct = (v) => (v === null ? 'n/a' : `${(100 * v).toFixed(0)}%`);
+  const oneDp = (v, suffix = '') => (v === null ? 'n/a' : `${v.toFixed(1)}${suffix}`);
   for (const r of board.runs) {
     const mins = r.ended === null ? '' : ` ${((Date.parse(r.ended) - Date.parse(r.started)) / 60000).toFixed(1)}min`;
+    const where = r.project === undefined ? '' : `[${r.project}]  `;
+    const defectTag = r.defects.length === 0 ? '' : `  ${r.defects.length} defect${r.defects.length === 1 ? '' : 's'}`;
     w(
-      `${r.run_id}  ${r.task}  ${String(r.skill_hash).slice(0, 8)}  ${r.outcome || 'open'}${mins}  ` +
-      `${r.doer.dispatches} disp  ${r.doer.green}/${r.doer.red} g/r  ${money(r.usd.total)}\n`
+      `${r.run_id}  ${where}${r.task}  ${String(r.skill_hash).slice(0, 8)}  ${r.outcome || 'open'}${mins}  ` +
+      `${r.doer.dispatches} disp  ${r.doer.green}/${r.doer.red} g/r  ${money(r.usd.total)}${defectTag}\n`
     );
   }
   w('\nby skill version\n');
   for (const v of board.by_version) {
-    const rate = v.green_rate === null ? 'n/a' : `${(100 * v.green_rate).toFixed(0)}%`;
+    w(`  ${v.skill_hash}  v${v.plugin_version}  runs ${v.runs}  closed ${v.closed}\n`);
     w(
-      `  ${v.skill_hash}  v${v.plugin_version}  runs ${v.runs}  closed ${v.closed}  green ${rate}  ` +
-      `$/run ${v.usd_per_run === null ? 'n/a' : fmtUsd({ ...v.usd_per_run, unpriced: 0 })}\n`
+      `    quality     green ${pct(v.green_rate)}  clean green ${pct(v.clean_green_rate)}  ` +
+      `first-try ${pct(v.first_try_rate)}  defects ${v.defects}\n`
     );
+    w(`    your time   questions/run ${oneDp(v.escalations_per_run)}  median ${oneDp(v.median_minutes, 'min')}\n`);
+    const split = v.usd_split === null
+      ? ''
+      : ` (orchestrator ${usd(v.usd_split.orchestrator)}, doers ${usd(v.usd_split.doer)}, ` +
+        `runner+other ${usd(v.usd_split.ops)})`;
+    w(`    efficiency  $/run ${usd(v.usd_per_run)}${split}\n`);
   }
-  w(`\nunattributed rows: ${board.unattributed_rows}\n`);
+  w(`\nunattributed rows since the first run: ${board.unattributed_rows}\n`);
 }
 
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
+checkRoot(args, cmd);
 if (cmd === 'add') cmdAdd(args);
 else if (cmd === 'annotate') cmdAnnotate(args);
 else if (cmd === 'summary') cmdSummary(args);
@@ -848,6 +996,7 @@ else if (cmd === 'run') {
   if (sub === 'start') cmdRunStart(args);
   else if (sub === 'end') cmdRunEnd(args);
   else if (sub === 'status') cmdRunStatus(args);
-  else die('usage: node ledger.mjs run <start|end|status> [\'<json>\']');
+  else if (sub === 'defect') cmdRunDefect(args);
+  else die('usage: node ledger.mjs run <start|end|status|defect> [\'<json>\']');
 } else if (cmd === 'runs') cmdRuns(args);
-else die('usage: node ledger.mjs <add|annotate|summary|advise|run|runs> [--file <path>] [--verdicts <path>] [--tiers <path>] [--runs <path>] [--plugin-root <dir>] [--json]');
+else die('usage: node ledger.mjs <add|annotate|summary|advise|run|runs> [--file <path>] [--verdicts <path>] [--tiers <path>] [--runs <path>] [--plugin-root <dir>] [--root <dir>] [--json]');
