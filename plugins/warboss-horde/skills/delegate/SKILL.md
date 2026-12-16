@@ -182,7 +182,14 @@ passing verify) or `abandoned` (stopped or escalated first); `escalations` count
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" run end '{"outcome":"green","escalations":0}'
-node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" runs     # per-run board + per-skill-version scoreboard
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" runs     # per-run board + per-skill-version scorecard
+```
+
+**Log an escaped defect** when the user reports something wrong in work you closed green. Log it first, then fix it.
+Only defects the user reports: never one you inferred. `latest` is the newest green run; name the `run_id` if it was another:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" run defect '{"run_id":"latest","what":"<what broke>"}'
 ```
 
 ## The ops rule (delegation does not end when the build ends)
