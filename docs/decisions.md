@@ -20,6 +20,10 @@ Settled forks. Where an entry here disagrees with a spec, this file wins until t
 
 Chosen by the orchestrator to make a slice decidable. The Leader has not ruled on these.
 
+- **A tampered amend is rejected and the run continues; it does not throw** (decomposition rev 7, AC19). The
+  pre-amend drafts freeze, gaps carry, and an `<amend-rejected>` sentinel goes in `auditGaps`. Reason: it matches the
+  unparseable-amend path and keeps the decompose spend. The alternative is a throw, which would stop a run whose
+  contracts are still valid.
 - **`Contract.freeze` rejects non-plain values in examples** — `Date`, `Map`, `Set`, `RegExp`, class instances,
   functions, symbols. Reason: `JSON.stringify` flattens them, so two different examples could hash the same.
 - **`Contract.freeze` rejects an object key named `$nonjson`.** The hash encodes `NaN`, `Infinity`, `-Infinity`,
