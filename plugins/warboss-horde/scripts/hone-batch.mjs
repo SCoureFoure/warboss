@@ -3,11 +3,18 @@
 // batch of test runs, then scores the finished runs. Never starts an agent, never calls a model.
 //
 // Usage:
-//   node hone-batch.mjs prepare --out <dir> [--runs <n>] [--plugin <dir>] [--tasks <dir>]
-//   node hone-batch.mjs score --out <dir> --transcripts <dir> --ledger <file> [--tasks <dir>] [--tiers <file>]
+//   node hone-batch.mjs prepare --out <dir> [--runs <n>] [--plugin <dir>] [--tasks <dir>]... [--only <name>[,<name>...]]
+//   node hone-batch.mjs score --out <dir> --transcripts <dir> --ledger <file> [--tasks <dir>]... [--tiers <file>]
 //
-// Hidden tests (<tasks>/<task>/hidden.test.mjs) are never copied into a run or into the
-// plugin snapshot, so a run cannot read them. See specs/hone-loop.spec.md.
+// --tasks may be repeated: the tasks of all folders are merged, and one name in two folders is refused.
+// A task folder holds repo/ and hidden.test.mjs or hidden/. Optional task.json:
+//   { "setup": "<command>", "own_tests": "<command>", "hidden_tests": "<command>" }
+// setup runs in each run folder after the copy. own_tests and hidden_tests run through the shell
+// in the run folder; hidden/ is copied into the run only while hidden_tests runs, then deleted.
+//
+// Hidden tests (<tasks>/<task>/hidden.test.mjs and <tasks>/<task>/hidden/) are never copied into
+// a run or into the plugin snapshot, except hidden/ for the duration of a score. A run cannot read
+// them while it runs. See specs/hone-loop.spec.md.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +26,8 @@ import { rowUsd, roleOf, parseLedgerText } from './cost-core.mjs';
 // Only these parts of the plugin are snapshot, so hone/ and test/ stay out of reach.
 const SNAPSHOT = ['.claude-plugin', 'agents', 'scripts', 'skills', 'tiers.json'];
 const TIMEOUT_MS = 120000;
+const SHELL_TIMEOUT_MS = 300000;
+const TASK_KEYS = ['setup', 'own_tests', 'hidden_tests'];
 const CLAIMS = ['green', 'red', 'abandoned'];
 
 const PROMPT = [
@@ -74,7 +83,7 @@ function jsonLines(text) {
   return out;
 }
 
-// Every `--flag value` pair; anything else is refused.
+// Every `--flag value` pair; anything else is refused. --tasks may repeat and collects into an array.
 function parseFlags(argv, allowed) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -84,10 +93,58 @@ function parseFlags(argv, allowed) {
     if (!allowed.includes(key)) die(`unknown flag --${key}`);
     const value = argv[i + 1];
     if (value === undefined || value.startsWith('--')) die(`--${key} needs a value`);
-    flags[key] = value;
+    if (key === 'tasks') flags.tasks = [...(flags.tasks ?? []), value];
+    else flags[key] = value;
     i++;
   }
   return flags;
+}
+
+// The --tasks folders, resolved; null when the flag is absent.
+const tasksFolders = (f) => (f.tasks ? [...new Set(f.tasks.map((d) => path.resolve(d)))] : null);
+
+// A task folder: repo/ plus hidden.test.mjs or hidden/. Returns the parsed task.json keys, {} when absent.
+// Anything malformed is refused, never guessed at.
+function taskSpec(taskDir) {
+  const file = path.join(taskDir, 'task.json');
+  const spec = {};
+  if (fs.existsSync(file)) {
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      die(`${file} is not valid JSON`);
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) die(`${file} must be a JSON object`);
+    for (const k of TASK_KEYS) {
+      if (!(k in raw)) continue;
+      if (typeof raw[k] !== 'string' || raw[k].length === 0) die(`${file}: ${k} must be a non-empty string`);
+      spec[k] = raw[k];
+    }
+  }
+  const hiddenDir = path.join(taskDir, 'hidden');
+  const hasHiddenDir = fs.existsSync(hiddenDir) && fs.statSync(hiddenDir).isDirectory();
+  if (hasHiddenDir && spec.hidden_tests === undefined) die(`${taskDir} has hidden/ but no hidden_tests in task.json`);
+  if (spec.hidden_tests !== undefined && !hasHiddenDir) die(`${taskDir} has hidden_tests but no hidden/ folder`);
+  return spec;
+}
+
+// Runs a task command through the shell in dir; NODE_TEST_CONTEXT is removed as for node tests.
+function runShell(cmd, dir) {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  return spawnSync(cmd, { shell: true, cwd: dir, env, encoding: 'utf8', timeout: SHELL_TIMEOUT_MS });
+}
+
+// Every file under dir as a path relative to dir, recursive.
+function listFiles(dir, rel = '') {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    const r = path.join(rel, e.name);
+    if (e.isDirectory()) out.push(...listFiles(dir, r));
+    else if (e.isFile()) out.push(r);
+  }
+  return out;
 }
 
 // Task folders are the ones holding a repo/; names sorted by plain string compare.
@@ -109,8 +166,20 @@ function buildPrompt(id, pluginDir, dir) {
   return PROMPT.replace(/\{(ID|PLUGIN|DIR)\}/g, (_, k) => filled[k]);
 }
 
+// Merges the task folders, sorted by name. A name in two folders is refused.
+function collectTasks(folders) {
+  const found = new Map();
+  for (const dir of folders) {
+    for (const name of listTasks(dir)) {
+      if (found.has(name)) die(`task ${name} is in two folders: ${found.get(name)} and ${path.join(dir, name)}`);
+      found.set(name, path.join(dir, name));
+    }
+  }
+  return [...found.keys()].sort().map((name) => ({ name, dir: found.get(name) }));
+}
+
 function prepare(argv) {
-  const f = parseFlags(argv, ['out', 'runs', 'plugin', 'tasks']);
+  const f = parseFlags(argv, ['out', 'runs', 'plugin', 'tasks', 'only']);
   if (!f.out) die('prepare needs --out <dir>');
   const runsArg = f.runs ?? '3';
   if (!/^\d+$/.test(runsArg) || Number(runsArg) < 1) die('--runs must be a whole number of 1 or more');
@@ -119,9 +188,23 @@ function prepare(argv) {
   const out = path.resolve(f.out);
   if (fs.existsSync(out)) die(`${out} already exists`);
   const pluginRoot = path.resolve(f.plugin ?? DEFAULT_PLUGIN_ROOT);
-  const tasksDir = path.resolve(f.tasks ?? path.join(DEFAULT_PLUGIN_ROOT, 'hone', 'tasks'));
-  const tasks = listTasks(tasksDir);
-  if (tasks.length === 0) die(`no tasks found in ${tasksDir}`);
+  const folders = tasksFolders(f) ?? [path.resolve(path.join(DEFAULT_PLUGIN_ROOT, 'hone', 'tasks'))];
+  const all = collectTasks(folders);
+  if (all.length === 0) die(`no tasks found in ${folders.join(', ')}`);
+  let tasks = all;
+  if (f.only !== undefined) {
+    const want = f.only.split(',');
+    for (const w of want) if (!all.some((t) => t.name === w)) die(`--only: no task named ${w}`);
+    tasks = all.filter((t) => want.includes(t.name));
+  }
+  // Every task.json is checked before anything is written, so a refused prepare leaves nothing behind.
+  // UNDECIDED: a task folder with repo/ but neither hidden.test.mjs nor hidden/ is refused here; before this change prepare accepted it and only score refused it
+  for (const t of tasks) {
+    if (!fs.existsSync(path.join(t.dir, 'hidden.test.mjs')) && !fs.existsSync(path.join(t.dir, 'hidden'))) {
+      die(`task ${t.name} has neither hidden.test.mjs nor hidden/`);
+    }
+  }
+  const specs = new Map(tasks.map((t) => [t.name, taskSpec(t.dir)]));
   // Checked before anything is written, so a refused prepare leaves nothing behind.
   const stamp = versionStamp(pluginRoot);
   if (stamp.plugin_version === null || stamp.skill_hash === null) {
@@ -140,13 +223,26 @@ function prepare(argv) {
 
   fs.mkdirSync(path.join(out, 'runs'));
   const runs = [];
-  for (const task of tasks) {
+  for (const t of tasks) {
+    const { setup } = specs.get(t.name);
     for (let i = 1; i <= n; i++) {
-      const id = `${task}-${i}`;
+      const id = `${t.name}-${i}`;
       const dir = path.join(out, 'runs', id);
-      // Only repo/ is copied; hidden.test.mjs sits beside it and never enters a run.
-      fs.cpSync(path.join(tasksDir, task, 'repo'), dir, { recursive: true });
-      runs.push({ id, task, dir, prompt: buildPrompt(id, toSlash(snap), toSlash(dir)) });
+      // Only repo/ is copied; hidden.test.mjs and hidden/ sit beside it and never enter a run.
+      // node_modules is skipped at any depth: its workspace links point back at the original.
+      fs.cpSync(path.join(t.dir, 'repo'), dir, {
+        recursive: true,
+        filter: (src) => !(path.basename(src) === 'node_modules' && fs.statSync(src).isDirectory()),
+      });
+      if (setup !== undefined) {
+        const res = runShell(setup, dir);
+        if (res.status !== 0) {
+          const tail = `${res.stdout ?? ''}${res.stderr ?? ''}`.replace(/\s+$/, '').split(/\r?\n/).slice(-5).join('\n');
+          const why = isTimeout(res) ? 'timed out' : `exit ${res.status}`;
+          die(`setup failed in run ${id} (${why}):\n${tail}`);
+        }
+      }
+      runs.push({ id, task: t.name, task_dir: t.dir, dir, prompt: buildPrompt(id, toSlash(snap), toSlash(dir)) });
     }
   }
 
@@ -186,6 +282,43 @@ function hiddenResult(src, runDir) {
   // Top-level TAP lines only: subtests are indented.
   const failing = timedOut ? ['(timed out)'] : [...out.matchAll(/^not ok \d+ - (.*?)\s*$/gm)].map((m) => m[1]);
   return { ok: !timedOut && res.status === 0, pass: count('pass'), fail: count('fail'), failing };
+}
+
+// hidden/ files are copied into the run for the length of hidden_tests, then deleted.
+function hiddenCommandResult(hiddenDir, cmd, runDir) {
+  const rels = listFiles(hiddenDir);
+  // A clash is refused before anything is copied, so the run's own files are never replaced.
+  for (const rel of rels) {
+    const target = path.join(runDir, rel);
+    if (!fs.existsSync(target)) continue;
+    const same =
+      fs.statSync(target).isFile() &&
+      Buffer.compare(fs.readFileSync(target), fs.readFileSync(path.join(hiddenDir, rel))) === 0;
+    if (!same) die(`hidden file ${rel} clashes with a different file in the run`);
+  }
+  const placed = [];
+  let res;
+  try {
+    for (const rel of rels) {
+      const target = path.join(runDir, rel);
+      placed.push(target);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(hiddenDir, rel), target);
+    }
+    res = runShell(cmd, runDir);
+  } finally {
+    for (const target of placed) fs.rmSync(target, { force: true });
+  }
+  const timedOut = isTimeout(res);
+  const out = (res.stdout ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  const pass = [...out.matchAll(/^ok \d+/gm)].length;
+  const fail = [...out.matchAll(/^not ok \d+/gm)].length;
+  // UNDECIDED: a `not ok N` line with no ` - name` is listed with an empty name
+  const names = [...out.matchAll(/^not ok \d+(?: - (.*?))?\s*$/gm)].map((m) => (m[1] ?? '').replace(/ # time=.*$/, ''));
+  let failing = timedOut ? ['(timed out)'] : names;
+  // UNDECIDED: exit 0 with no ok and no not-ok lines leaves failing empty (ok is false, but no name is listed)
+  if (!timedOut && res.status !== 0 && failing.length === 0) failing = ['(command failed)'];
+  return { ok: !timedOut && res.status === 0 && pass >= 1 && fail === 0, pass, fail, failing };
 }
 
 // Last `end` event in the run's own ledger; null when the run never closed.
@@ -296,9 +429,29 @@ function usdOf(root, reached, rows, tiers) {
   return { orchestrator: usd.orchestrator, doer: usd.doer, ops: usd.ops, total: usd.orchestrator + usd.doer + usd.ops };
 }
 
+// --tasks folders first (first one holding the task wins), else the run's task_dir from the plan, else the default folder.
+function runTaskDir(run, folders) {
+  if (folders) {
+    for (const d of folders) {
+      const cand = path.join(d, run.task);
+      if (fs.existsSync(path.join(cand, 'repo'))) return cand;
+    }
+    // UNDECIDED: a run whose task is in none of the --tasks folders is refused, not scored from the plan's task_dir
+    die(`task ${run.task} is in none of the --tasks folders`);
+  }
+  if (typeof run.task_dir === 'string') return run.task_dir;
+  return path.join(path.resolve(path.join(DEFAULT_PLUGIN_ROOT, 'hone', 'tasks')), run.task);
+}
+
 function buildRow(run, ctx) {
-  const hidden = hiddenResult(path.join(ctx.tasksDir, run.task, 'hidden.test.mjs'), run.dir);
-  const own = nodeTest(['--test'], run.dir);
+  const taskDir = runTaskDir(run, ctx.tasksFolders);
+  const spec = taskSpec(taskDir);
+  // Own tests run before the hidden files are put in place.
+  const own = spec.own_tests !== undefined ? runShell(spec.own_tests, run.dir) : nodeTest(['--test'], run.dir);
+  const hidden =
+    spec.hidden_tests !== undefined
+      ? hiddenCommandResult(path.join(taskDir, 'hidden'), spec.hidden_tests, run.dir)
+      : hiddenResult(path.join(taskDir, 'hidden.test.mjs'), run.dir);
   const end = lastEnd(run.dir);
   const claimed = end && CLAIMS.includes(end.outcome) ? end.outcome : null;
   const escalations = end && typeof end.escalations === 'number' ? end.escalations : null;
@@ -377,14 +530,13 @@ function score(argv) {
   const planFile = path.join(out, 'plan.json');
   const plan = readJson(planFile);
   if (plan === null || !Array.isArray(plan.runs)) die(`no readable plan at ${planFile}`);
-  const tasksDir = path.resolve(f.tasks ?? path.join(DEFAULT_PLUGIN_ROOT, 'hone', 'tasks'));
   const tiers = readJson(path.resolve(f.tiers ?? path.join(DEFAULT_PLUGIN_ROOT, 'tiers.json')));
   if (tiers === null) die('cannot read tiers.json');
   const ledgerText = readText(path.resolve(f.ledger));
   if (ledgerText === null) die(`cannot read ledger ${f.ledger}`); // UNDECIDED: a missing ledger file is refused, not treated as empty
 
   const ctx = {
-    tasksDir,
+    tasksFolders: tasksFolders(f),
     tiers,
     ledgerRows: parseLedgerText(ledgerText).rows,
     transcripts: loadTranscripts(path.resolve(f.transcripts)),

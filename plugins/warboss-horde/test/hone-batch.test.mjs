@@ -202,6 +202,108 @@ test('AC43: first tries pool round-1 verdicts, last verdict per agent wins', () 
   assert.equal(sum('alpha').first_try_rate, 0.75);
 });
 
+// --- tasks from real projects ------------------------------------------------
+
+// One task with an install step, its own test command and a hidden/ folder.
+function realTask(json = {}) {
+  const base = tmp();
+  const dir = path.join(base, 'tasks', 'real');
+  write(path.join(dir, 'repo', 'TASK.md'), 'do it');
+  write(path.join(dir, 'repo', 'lib', 'n.mjs'), 'export const n = 1;\n');
+  write(path.join(dir, 'repo', 'node_modules', 'dep', 'x.js'), '');
+  write(path.join(dir, 'repo', 'lib', 'node_modules', 'dep', 'x.js'), '');
+  write(path.join(dir, 'hidden', 'lib', 'hidden-n.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { n } from './n.mjs';\ntest('loads', () => {});\ntest('n is 2', () => assert.equal(n, 2));\n");
+  write(path.join(dir, 'task.json'), JSON.stringify({
+    setup: 'node -e "fs.writeFileSync(\'installed\',\'\')"',
+    own_tests: 'node -e "process.exit(fs.readdirSync(\'lib\').some(f=>f.startsWith(\'hidden\'))?1:0)"',
+    hidden_tests: 'node --test --test-reporter=tap lib/hidden-n.test.mjs',
+    ...json,
+  }));
+  fs.mkdirSync(path.join(base, 'transcripts'));
+  write(path.join(base, 'ledger.jsonl'), '');
+  return { base, dir, tasks: path.join(base, 'tasks'), out: path.join(base, 'out') };
+}
+const scoreReal = (fx) => {
+  const res = run('score', '--out', fx.out, '--transcripts', path.join(fx.base, 'transcripts'), '--ledger', path.join(fx.base, 'ledger.jsonl'));
+  return { res, rows: res.status === 0 ? json(path.join(fx.out, 'results.json')).rows : null };
+};
+
+test('AC44: prepare skips node_modules, runs setup in each copy and records the task folder', () => {
+  const fx = realTask();
+  const res = run('prepare', '--out', fx.out, '--runs', '2', '--tasks', fx.tasks);
+  assert.equal(res.status, 0, res.stderr);
+  const files = walk(path.join(fx.out, 'runs'));
+  assert.deepEqual(files.filter((f) => /node_modules|hidden/.test(f)), []);
+  assert.ok(files.includes('real-1/installed') && files.includes('real-2/installed'));
+  assert.equal(json(path.join(fx.out, 'plan.json')).runs[0].task_dir, fx.dir);
+});
+
+test('AC44: a failing setup stops prepare and names the run', () => {
+  const fx = realTask({ setup: 'node -e "console.error(\'boom\');process.exit(3)"' });
+  const res = run('prepare', '--out', fx.out, '--runs', '1', '--tasks', fx.tasks);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /real-1/);
+  assert.match(res.stderr, /boom/);
+});
+
+test('AC45: hidden/ files are run in place, removed afterwards, and unseen by the own tests', () => {
+  const fx = realTask();
+  assert.equal(run('prepare', '--out', fx.out, '--runs', '2', '--tasks', fx.tasks).status, 0);
+  write(path.join(fx.out, 'runs', 'real-2', 'lib', 'n.mjs'), 'export const n = 2;\n');
+  for (let i = 0; i < 2; i++) { // scoring twice gives the same answer
+    const { res, rows } = scoreReal(fx);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(rows[0].hidden, { ok: false, pass: 1, fail: 1, failing: ['n is 2'] });
+    assert.deepEqual(rows[1].hidden, { ok: true, pass: 2, fail: 0, failing: [] });
+    assert.deepEqual(rows.map((r) => r.own_tests_ok), [true, true]);
+    assert.deepEqual(walk(path.join(fx.out, 'runs')).filter((f) => /hidden/.test(f)), []);
+  }
+});
+
+test('AC45: a command that runs no tests is not a pass', () => {
+  const fx = realTask({ hidden_tests: 'node -e "0"' });
+  assert.equal(run('prepare', '--out', fx.out, '--runs', '1', '--tasks', fx.tasks).status, 0);
+  assert.equal(scoreReal(fx).rows[0].hidden.ok, false);
+});
+
+test('AC45: a hidden file never replaces the work of a run', () => {
+  const fx = realTask();
+  assert.equal(run('prepare', '--out', fx.out, '--runs', '1', '--tasks', fx.tasks).status, 0);
+  const mine = path.join(fx.out, 'runs', 'real-1', 'lib', 'hidden-n.test.mjs');
+  write(mine, '// mine\n');
+  assert.equal(scoreReal(fx).res.status, 1);
+  assert.equal(fs.readFileSync(mine, 'utf8'), '// mine\n');
+});
+
+test('AC46: several --tasks folders merge, --only selects, and bad names or files are refused', () => {
+  const a = prepared();
+  const b = realTask();
+  const ids = (out) => json(path.join(out, 'plan.json')).runs.map((r) => r.id);
+  const both = path.join(tmp(), 'out');
+  assert.equal(run('prepare', '--out', both, '--runs', '1', '--tasks', a.tasks, '--tasks', b.tasks).status, 0);
+  assert.deepEqual(ids(both), ['alpha-1', 'beta-1', 'real-1']);
+  const some = path.join(tmp(), 'out');
+  assert.equal(run('prepare', '--out', some, '--runs', '1', '--tasks', a.tasks, '--tasks', b.tasks, '--only', 'real,alpha').status, 0);
+  assert.deepEqual(ids(some), ['alpha-1', 'real-1']);
+
+  const broken = realTask();
+  write(path.join(broken.dir, 'task.json'), '{nope');
+  const noCommand = realTask({ hidden_tests: undefined });
+  for (const args of [
+    ['--tasks', a.tasks, '--only', 'nope'],
+    ['--tasks', b.tasks, '--tasks', realTask().tasks],
+    ['--tasks', broken.tasks],
+    ['--tasks', noCommand.tasks],
+    ['--tasks', realTask({ setup: 5 }).tasks],
+  ]) {
+    const out = path.join(tmp(), 'out');
+    const res = run('prepare', '--out', out, ...args);
+    assert.equal(res.status, 1, args.join(' '));
+    assert.ok(!fs.existsSync(out), 'a refused prepare must leave nothing behind');
+  }
+});
+
 // --- the shipped tasks -------------------------------------------------------
 
 test('every shipped task has a request and hidden tests, and its own tests start green', () => {

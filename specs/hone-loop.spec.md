@@ -131,6 +131,9 @@ an owner question).
   closest measure of "passed, then broke on the owner".
 - **D22 `intent` — cost joins by agent id.** Rows of nested agents land in the ledger of the repo the session started in.
   `score` finds the test agent's transcript by its `HONE-RUN:<id>` marker and follows the agent ids in it.
+- **D23 `intent` — tasks from private repos stay local.** They live under `.warboss-horde/hone-tasks/` (git-ignored) and are
+  added with a second `--tasks`. A `task.json` gives the install command, the project's own tests and the hidden-test
+  command. Every run installs its own dependencies, because copied workspace links point back at the original.
 
 ## Interface
 
@@ -271,6 +274,12 @@ closed runs whose total is not null (null when there are none). `by_version` gro
 42. **AC42 — cost join.** Cost covers the test agent and every agent below it, split by role, and no other run's agents. No
     cost row for the test agent gives null, never zero. (D22)
 43. **AC43 — first tries.** Round-1 verdicts, last per agent, pooled per task. (D16)
+44. **AC44 — install step.** `prepare` skips `node_modules`, runs `setup` in each copy and stops on a failure, naming the
+    run. (D23)
+45. **AC45 — hidden folder.** Hidden files are put in place only after the project's own tests ran, and are always removed
+    again. They never replace a run's file. A command that runs no tests is not a pass. Scoring twice agrees. (D20, D23)
+46. **AC46 — choosing tasks.** Several `--tasks` folders merge and `--only` selects. A duplicate or unknown name, or a
+    broken `task.json`, is refused before anything is created. (D23)
 
 ## Verifies-with
 
@@ -278,5 +287,5 @@ closed runs whose total is not null (null when there are none). `by_version` gro
   `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36.
   `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
   `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
-  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC43.
+  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC46.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.
