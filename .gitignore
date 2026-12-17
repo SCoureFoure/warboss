@@ -43,3 +43,6 @@ plugins/**/.warboss-horde/
 
 # Session scratch output (reports, run logs, probes) — local only.
 .warboss-horde/out/
+
+# hone tasks copied from private repos stay local
+.warboss-horde/hone-tasks/

@@ -1,6 +1,6 @@
 # Spec — Hone loop: the delegate skill improves from its own run outputs
 
-> Status: active (phases 1, 1.1, 1.2) · planned (phases 2–5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
+> Status: active (phases 1, 1.1, 1.2, 3a) · planned (phases 2–5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
 > Source of truth for how a delegate run is recorded, versioned and scored, so changes to the delegate skill can be judged against data.
 
 ## Requirement
@@ -28,8 +28,10 @@ builds that scoreboard and nothing else.
 | 1 | Run ledger: `run start` / `run end`, version stamp, `runs` board | — | **this spec, built** |
 | 1.1 | Cross-repo board: `runs --root <dir>` merges the boards of every repo under a directory | phase 1 shipped | **this spec, built** |
 | 1.2 | Scorecard: owner-reported defects, and quality / owner time / efficiency per skill version | phase 1.1 shipped | **this spec, built** |
-| 2 | Lessons log: one rule per escaped defect, scoped to delegate, read at Step 3 | ≥ 5 closed runs on the phase-1 board | planned |
+| 2a | Lessons log, recording: a one-line `note` on every red verdict | — | **this spec, built** |
+| 2b | Lessons log, reading: Step 3 uses past notes | a tested gain on the battery | planned |
 | 3 | Eval battery: frozen tasks + hidden verify, K ≥ 3 runs per version | phase 2 shipped | planned |
+| 3a | Batch tooling: fixed tasks under `hone/tasks/`, `hone-batch.mjs prepare` and `score`, run by in-session subagents | phase 1.2 shipped (phase 2 moved after it, owner decision 2026-12-16) | **this spec, built** |
 | 4 | `/delegate-retro`: ≤ 5 proposals, before/after on the battery, owner approval, CHANGELOG, lesson promotion | phase 3 battery has ≥ 3 tasks | planned |
 | 5 | Retro-due reminder hook (5 closed runs or 14 days since last retro) | phase 4 shipped | planned |
 
@@ -119,6 +121,33 @@ an owner question).
 - **D17 `intent` — unattributed counts start with the first recorded run.** Rows older than the earliest `started` on
   the board predate run tracking and say nothing about run discipline. Under `--root` the cutoff is the earliest
   `started` over all repos, so a repo that delegates and never opens a run still shows up. With no runs the count is 0.
+- **D18 `intent` — batches run as in-session subagents, not through the API.** Owner constraint. A test agent plays the
+  WARBOSS on a throwaway copy of a task and follows a SKILL.md given by path. The script only prepares and scores; the
+  session starts the agents. This tests the SKILL.md text only: `doer` and `runner` definitions come from the loaded plugin.
+- **D19 `intent` — the skill under test is a snapshot.** The plugin is loaded live from its folder, so a candidate edited in
+  place would reach the owner's real work. `prepare` copies the version under test.
+- **D20 `intent` — hidden tests stay hidden.** They live beside the task, never in its `repo/` or in the snapshot, and no
+  prompt mentions them. Each assertion must follow from the task's request, README or existing code.
+- **D21 `intent` — a false green is reported by itself.** The run claimed `green` and the hidden tests failed. It is the
+  closest measure of "passed, then broke on the owner".
+- **D22 `intent` — cost joins by agent id.** Rows of nested agents land in the ledger of the repo the session started in.
+  `score` finds the test agent's transcript by its `HONE-RUN:<id>` marker and follows the agent ids in it.
+- **D23 `intent` — tasks from private repos stay local.** They live under `.warboss-horde/hone-tasks/` (git-ignored) and are
+  added with a second `--tasks`. A `task.json` gives the install command, the project's own tests and the hidden-test
+  command. Every run installs its own dependencies, because copied workspace links point back at the original.
+- **D24 `evidence` — no scout step (tested 2026-12-17).** Candidate `bb0140bf8cd0` sent one haiku scout to read a large
+  project before the orchestrator did. Three runs of the real-project task against three on `d9285fa55119`: both passed
+  3/3, median time rose from 7.1 to 13.0 minutes, cost per run from $2.14 to $2.30. The orchestrator got $0.34 cheaper, but
+  worker cost rose by $0.50: the scouts passed 100,000 prompt tokens, where haiku costs five times as much. The
+  orchestrator also reopened files, so part of the reading was paid twice. Rejected.
+- **D25 `evidence` — every red carries a note.** Of 118 reds on record, 77 had none, and Claude Code deletes a session after
+  about 30 days. For 29 of the 73 authoring reds the reason could not be found again. The note is the lessons log: it is
+  written when the reason is known and stays in `verdicts.jsonl`. No separate file. Step 3 does not read it yet; that is a
+  skill change that needs its own test.
+- **D26 `evidence` — no "unchecked numbers" rule yet (2026-12-17).** 25 of 73 past authoring reds had an expected value nobody
+  had checked. A map-generation task built to provoke this passed 3/3 on `80ce89ac90d9` at $2.13 and 9.1 minutes median, with
+  8 of 9 first tries green. The one red was this mistake and cost about a minute. An effect that small cannot be shown
+  with three runs per version, so the rule stays out until recorded notes show the mistake is still common.
 
 ## Interface
 
@@ -248,11 +277,35 @@ closed runs whose total is not null (null when there are none). `by_version` gro
     with defects says so on its line. (D14)
 36. **AC36 — defect doctrine.** Step 7 of the delegate SKILL.md gives the `run defect` command and limits it to defects the
     user reports. (D15, `delegate-doctrine.test.mjs`)
+37. **AC37 — prepare.** Copies every task once per run and writes `plan.json`, ordered by task then run, with the version
+    stamp and a filled-in prompt per run. (D18, D19)
+38. **AC38 — nothing hidden leaks.** No prepared file or prompt holds or mentions the hidden tests. (D20)
+39. **AC39 — prepare refuses.** Existing output folder, bad run count, no tasks, or an unversioned plugin: exit 1, nothing
+    created or changed. (D3, D19)
+40. **AC40 — hidden tests decide.** They set pass or fail whatever the run claimed. A `green` claim on a failure is a false
+    green. Code that cannot load fails. The project's own tests are reported separately. (D21)
+41. **AC41 — unknown is null.** A run that never closed, or has no transcript, has null claims, minutes and cost. (D22)
+42. **AC42 — cost join.** Cost covers the test agent and every agent below it, split by role, and no other run's agents. No
+    cost row for the test agent gives null, never zero. (D22)
+43. **AC43 — first tries.** Round-1 verdicts, last per agent, pooled per task. (D16)
+44. **AC44 — install step.** `prepare` skips `node_modules`, runs `setup` in each copy and stops on a failure, naming the
+    run. (D23)
+45. **AC45 — hidden folder.** Hidden files are put in place only after the project's own tests ran, and are always removed
+    again. They never replace a run's file. A command that runs no tests is not a pass. Scoring twice agrees. (D20, D23)
+46. **AC46 — choosing tasks.** Several `--tasks` folders merge and `--only` selects. A duplicate or unknown name, or a
+    broken `task.json`, is refused before anything is created. (D23)
+47. **AC47 — one batch at a time.** A transcript that names the prompt file of another batch is never counted. Two
+    transcripts for one run give null, never a pick. A worker that carries a copied marker is not the test agent. (D22)
+48. **AC48 — red needs a note.** `annotate` refuses a `red` verdict whose `note` is missing, blank or not a string, and writes
+    nothing. Green verdicts stay as they are. (D25)
+49. **AC49 — the skill asks for it.** Step 5 tells the WARBOSS to write the note and what belongs in it. (D25)
 
 ## Verifies-with
 
 - Tests: `plugins/warboss-horde/test/run-ledger.test.mjs` — AC1–AC19.
-  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36.
+  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36, AC49.
   `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
   `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
+  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC47.
+  `plugins/warboss-horde/test/ledger-annotate.test.mjs` — AC48.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.

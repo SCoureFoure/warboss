@@ -129,7 +129,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" annotate latest \
   '{"verdict":"green","round":1,"slice":"<what>"}'
 ```
 
-`latest` = newest un-judged doer dispatch. On red set `"verdict":"red"` and a `cause` (the four in Step 6). Annotate each retry; that makes **tries-per-green** real.
+`latest` = newest un-judged doer dispatch. On red set `"verdict":"red"`, a `cause` (the four in Step 6) and a `note`: one line with what was expected, what happened, and what would have prevented it. Sessions are deleted; the note is all that stays. Annotate each retry; that makes **tries-per-green** real.
 
 ## Step 6 — Diagnose the cause, then retry with feedback, bounded
 

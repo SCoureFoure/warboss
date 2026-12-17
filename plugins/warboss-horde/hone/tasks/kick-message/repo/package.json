@@ -1,0 +1,1 @@
+{ "name": "kick-message", "private": true, "type": "module", "scripts": { "test": "node --test" } }
