@@ -170,6 +170,18 @@ test('resume-brief exemption: the resume skill command runs inline, its guards s
   }
 });
 
+test('AC58: hone-review runs inline, hone-batch does not, and the guards still hold', () => {
+  const dir = project(true);
+  const cases = [
+    ['node "${CLAUDE_PLUGIN_ROOT}/scripts/hone-review.mjs" review --root C:/repos', 'allow'],
+    ["node '/p/scripts/hone-review.mjs' compare --base a.json --new b.json", 'allow'],
+    ['node /p/scripts/hone-review.mjs review && npm test', 'deny'],
+    ['node /p/scripts/hone-review.mjs review > out.txt', 'deny'],
+    ['node /p/scripts/hone-batch.mjs prepare --out x', 'deny'],
+  ];
+  for (const [cmd, want] of cases) assert.equal(decision(run(bash(dir, cmd))), want, cmd);
+});
+
 test('non-Bash tools and malformed payloads pass through (fail open, always exit 0)', () => {
   const dir = project(true);
   assert.equal(decision(run({ tool_name: 'Read', tool_input: { file_path: 'x' }, cwd: dir })), 'allow');

@@ -91,6 +91,7 @@ test('AC38: nothing prepared exposes a hidden test', () => {
   assert.ok(files.includes('plugin/skills/delegate/SKILL.md'));
   assert.ok(files.includes('plugin/tiers.json'));
   assert.ok(files.includes('plugin/scripts/ledger.mjs'));
+  assert.deepEqual(files.filter((f) => /hone/.test(f.replace(/^runs.*/, ''))), [], 'a run must not learn that it is a test');
   assert.deepEqual(files.filter((f) => /hidden/.test(f) || /^plugin\/(hone|test)(\/|$)/.test(f)), []);
   for (const f of files.filter((x) => fs.statSync(path.join(fx.out, x)).isFile())) {
     assert.ok(!/hidden.test/.test(fs.readFileSync(path.join(fx.out, f), 'utf8')), `${f} mentions the hidden tests`);
