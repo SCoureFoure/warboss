@@ -291,7 +291,7 @@ closed runs whose total is not null (null when there are none). `by_version` gro
 46. **AC46 — choosing tasks.** Several `--tasks` folders merge and `--only` selects. A duplicate or unknown name, or a
     broken `task.json`, is refused before anything is created. (D23)
 47. **AC47 — one batch at a time.** A transcript that names the prompt file of another batch is never counted. Two
-    transcripts for one run give null, never a pick. (D22)
+    transcripts for one run give null, never a pick. A worker that carries a copied marker is not the test agent. (D22)
 48. **AC48 — red needs a note.** `annotate` refuses a `red` verdict whose `note` is missing, blank or not a string, and writes
     nothing. Green verdicts stay as they are. (D25)
 49. **AC49 — the skill asks for it.** Step 5 tells the WARBOSS to write the note and what belongs in it. (D25)

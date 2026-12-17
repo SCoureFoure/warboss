@@ -204,6 +204,8 @@ test('AC47: two batches with the same run ids are kept apart by their prompt pat
   assert.equal(score(fx).row('alpha-1').minutes, 0);
   put('bbb1', first(path.join(fx.out, 'prompts', 'alpha-1.md')));
   assert.equal(score(fx).row('alpha-1').minutes, 0, 'native separators name the same file');
+  put('ddd1', lines({ timestamp: '2026-12-16T01:00:00.000Z', message: { content: 'HONE-RUN:alpha-1\nRead the contract' } }));
+  assert.equal(score(fx).row('alpha-1').minutes, 0, 'a worker that carries the marker is not the test agent');
   put('ccc1', first(mine));
   assert.equal(score(fx).row('alpha-1').minutes, null, 'two candidates are unknown, never the first one');
 });
