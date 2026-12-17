@@ -134,6 +134,11 @@ an owner question).
 - **D23 `intent` — tasks from private repos stay local.** They live under `.warboss-horde/hone-tasks/` (git-ignored) and are
   added with a second `--tasks`. A `task.json` gives the install command, the project's own tests and the hidden-test
   command. Every run installs its own dependencies, because copied workspace links point back at the original.
+- **D24 `evidence` — no scout step (tested 2026-12-17).** Candidate `bb0140bf8cd0` sent one haiku scout to read a large
+  project before the orchestrator did. Three runs of the real-project task against three on `d9285fa55119`: both passed
+  3/3, median time rose from 7.1 to 13.0 minutes, cost per run from $2.14 to $2.30. The orchestrator got $0.34 cheaper, but
+  worker cost rose by $0.50: the scouts passed 100,000 prompt tokens, where haiku costs five times as much. The
+  orchestrator also reopened files, so part of the reading was paid twice. Rejected.
 
 ## Interface
 
