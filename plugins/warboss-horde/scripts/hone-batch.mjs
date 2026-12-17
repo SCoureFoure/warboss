@@ -366,15 +366,24 @@ function loadTranscripts(dir) {
   return texts;
 }
 
-// Root: the first transcript whose FIRST line names this run as HONE-RUN:<id>.
-function findRoot(transcripts, id) {
+// Root: the one transcript whose FIRST line names this run as HONE-RUN:<id>, and that belongs to this batch.
+// The first line is normalized (runs of 2+ backslashes become "/") for comparison; a candidate is dropped when
+// it names /prompts/<id>.md under another folder than out. Exactly one candidate left is the root; none or several is null.
+function findRoot(transcripts, id, out) {
   // UNDECIDED: the marker followed by end-of-line counts as a boundary (the lookahead matches at end of string)
   const re = new RegExp(`HONE-RUN:${escapeRe(id)}(?!\\w)`);
+  const promptNeedle = `/prompts/${id}.md`.toLowerCase();
+  const ownPrompt = `${toSlash(out)}/prompts/${id}.md`.toLowerCase();
+  const candidates = [];
   for (const [hex, text] of transcripts) {
-    // UNDECIDED: when several transcripts match, the first in sorted filename order wins
-    if (re.test(text.split(/\r?\n/, 1)[0])) return hex;
+    const first = text.split(/\r?\n/, 1)[0];
+    if (!re.test(first)) continue;
+    // UNDECIDED: "a run of backslashes that stands before a path character" names no path-character set; the regex /\\\\+/g is applied to every run of 2+ backslashes
+    const norm = first.replace(/\\\\+/g, '/').toLowerCase();
+    if (norm.includes(promptNeedle) && !norm.includes(ownPrompt)) continue;
+    candidates.push(hex);
   }
-  return null;
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 // Every agent id reached from the root (root excluded). Each id is followed only when it has a transcript.
@@ -456,7 +465,7 @@ function buildRow(run, ctx) {
   const claimed = end && CLAIMS.includes(end.outcome) ? end.outcome : null;
   const escalations = end && typeof end.escalations === 'number' ? end.escalations : null;
 
-  const root = findRoot(ctx.transcripts, run.id);
+  const root = findRoot(ctx.transcripts, run.id, ctx.out);
   let agents = 0;
   let minutes = null;
   let usd = null;
@@ -540,6 +549,7 @@ function score(argv) {
     tiers,
     ledgerRows: parseLedgerText(ledgerText).rows,
     transcripts: loadTranscripts(path.resolve(f.transcripts)),
+    out,
   };
   const rows = plan.runs.map((run) => buildRow(run, ctx));
   const tasks = [...new Set(rows.map((r) => r.task))].sort();

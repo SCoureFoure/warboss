@@ -192,6 +192,22 @@ test('AC42: a root with no cost row is unknown, never zero', () => {
   assert.equal(row.minutes, 0);
 });
 
+test('AC47: two batches with the same run ids are kept apart by their prompt path', () => {
+  const fx = prepared();
+  const slash = (p) => p.split(path.sep).join('/');
+  const first = (file, extra = {}) => lines({ timestamp: '2026-12-16T01:00:00.000Z', message: { content: `HONE-RUN:alpha-1\nRead your instructions at ${file} and follow them.` }, ...extra });
+  const mine = `${slash(fx.out)}/prompts/alpha-1.md`;
+  const put = (name, text) => write(path.join(fx.transcripts, `agent-${name}.jsonl`), text);
+  put('aaa1', first('C:/tmp/other/prompts/alpha-1.md'));
+  assert.equal(score(fx).row('alpha-1').minutes, null, 'a run of another batch is not ours');
+  put('bbb1', first(mine));
+  assert.equal(score(fx).row('alpha-1').minutes, 0);
+  put('bbb1', first(path.join(fx.out, 'prompts', 'alpha-1.md')));
+  assert.equal(score(fx).row('alpha-1').minutes, 0, 'native separators name the same file');
+  put('ccc1', first(mine));
+  assert.equal(score(fx).row('alpha-1').minutes, null, 'two candidates are unknown, never the first one');
+});
+
 test('AC43: first tries pool round-1 verdicts, last verdict per agent wins', () => {
   const fx = prepared(2);
   const v = (id, ...objs) => write(path.join(fx.out, 'runs', id, '.warboss-horde', 'verdicts.jsonl'), lines(...objs));

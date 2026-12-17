@@ -280,6 +280,8 @@ closed runs whose total is not null (null when there are none). `by_version` gro
     again. They never replace a run's file. A command that runs no tests is not a pass. Scoring twice agrees. (D20, D23)
 46. **AC46 — choosing tasks.** Several `--tasks` folders merge and `--only` selects. A duplicate or unknown name, or a
     broken `task.json`, is refused before anything is created. (D23)
+47. **AC47 — one batch at a time.** A transcript that names the prompt file of another batch is never counted. Two
+    transcripts for one run give null, never a pick. (D22)
 
 ## Verifies-with
 
@@ -287,5 +289,5 @@ closed runs whose total is not null (null when there are none). `by_version` gro
   `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36.
   `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
   `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
-  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC46.
+  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC47.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.
