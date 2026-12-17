@@ -177,3 +177,9 @@ test('B: escalation survives as the terminal move for a genuine judgement call',
     'the routes must not replace escalation as the terminal move'
   );
 });
+
+test('AC49: Step 5 asks for a note on every red verdict', () => {
+  const step5 = skill.slice(skill.indexOf('## Step 5'), skill.indexOf('## Step 6'));
+  assert.match(step5, /On red[^\n]*`note`/);
+  assert.match(step5, /prevented/);
+});

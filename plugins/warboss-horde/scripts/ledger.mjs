@@ -39,7 +39,8 @@
 // dispatch's `agent_id`, into a sibling `verdicts.jsonl`. `summary` left-joins the
 // two. Payload fields (all optional except by convention): verdict (green|red),
 // round (1-based), cause (test_wrong|under_decided|wrong_rung|worker_miss),
-// slice, task. The cost ledger is never mutated — verdicts live in their own file.
+// note (required on red: one line — what was expected, what happened, what
+// would have prevented it), slice, task. The cost ledger is never mutated — verdicts live in their own file.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -215,6 +216,9 @@ function cmdAnnotate(args) {
   }
   if (rec.round !== undefined && (!Number.isInteger(rec.round) || rec.round < 1)) {
     die('payload.round must be a positive integer');
+  }
+  if (rec.verdict === 'red' && (typeof rec.note !== 'string' || rec.note.trim() === '')) {
+    die('a red verdict needs payload.note: one line, what was expected, what happened, what would have prevented it');
   }
 
   const line = { ts: new Date().toISOString(), agent_id: agentId, ...rec };

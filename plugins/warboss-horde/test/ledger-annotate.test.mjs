@@ -170,3 +170,24 @@ test('annotate explicit id still works during a tie', () => {
     fs.rmSync(V, { force: true });
   }
 });
+
+test('AC48: a red verdict without a note is refused and nothing is written', () => {
+  const L = tempPath('ledger-annotate');
+  const V = tempPath('verdicts-annotate');
+  try {
+    for (const note of [undefined, '', '   ', 7]) {
+      const r = annotate(L, V, 'a1', JSON.stringify({ verdict: 'red', round: 1, cause: 'test_wrong', note }));
+      assert.equal(r.status, 1, `note ${JSON.stringify(note)}`);
+      assert.match(r.stderr, /note/);
+      assert.ok(!fs.existsSync(V));
+    }
+    const red = annotate(L, V, 'a1', JSON.stringify({ verdict: 'red', round: 1, cause: 'test_wrong', note: 'speed 5.39, bound 6.5 was never measured' }));
+    assert.equal(red.status, 0, red.stderr);
+    const green = annotate(L, V, 'a2', '{"verdict":"green","round":1}');
+    assert.equal(green.status, 0, green.stderr);
+    const rows = fs.readFileSync(V, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(rows.map((x) => x.note), ['speed 5.39, bound 6.5 was never measured', undefined]);
+  } finally {
+    fs.rmSync(V, { force: true });
+  }
+});

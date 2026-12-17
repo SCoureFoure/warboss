@@ -28,7 +28,8 @@ builds that scoreboard and nothing else.
 | 1 | Run ledger: `run start` / `run end`, version stamp, `runs` board | — | **this spec, built** |
 | 1.1 | Cross-repo board: `runs --root <dir>` merges the boards of every repo under a directory | phase 1 shipped | **this spec, built** |
 | 1.2 | Scorecard: owner-reported defects, and quality / owner time / efficiency per skill version | phase 1.1 shipped | **this spec, built** |
-| 2 | Lessons log: one rule per escaped defect, scoped to delegate, read at Step 3 | ≥ 5 closed runs on the phase-1 board | planned |
+| 2a | Lessons log, recording: a one-line `note` on every red verdict | — | **this spec, built** |
+| 2b | Lessons log, reading: Step 3 uses past notes | a tested gain on the battery | planned |
 | 3 | Eval battery: frozen tasks + hidden verify, K ≥ 3 runs per version | phase 2 shipped | planned |
 | 3a | Batch tooling: fixed tasks under `hone/tasks/`, `hone-batch.mjs prepare` and `score`, run by in-session subagents | phase 1.2 shipped (phase 2 moved after it, owner decision 2026-12-16) | **this spec, built** |
 | 4 | `/delegate-retro`: ≤ 5 proposals, before/after on the battery, owner approval, CHANGELOG, lesson promotion | phase 3 battery has ≥ 3 tasks | planned |
@@ -139,6 +140,10 @@ an owner question).
   3/3, median time rose from 7.1 to 13.0 minutes, cost per run from $2.14 to $2.30. The orchestrator got $0.34 cheaper, but
   worker cost rose by $0.50: the scouts passed 100,000 prompt tokens, where haiku costs five times as much. The
   orchestrator also reopened files, so part of the reading was paid twice. Rejected.
+- **D25 `evidence` — every red carries a note.** Of 118 reds on record, 77 had none, and Claude Code deletes a session after
+  about 30 days. For 29 of the 73 authoring reds the reason could not be found again. The note is the lessons log: it is
+  written when the reason is known and stays in `verdicts.jsonl`. No separate file. Step 3 does not read it yet; that is a
+  skill change that needs its own test.
 
 ## Interface
 
@@ -287,12 +292,16 @@ closed runs whose total is not null (null when there are none). `by_version` gro
     broken `task.json`, is refused before anything is created. (D23)
 47. **AC47 — one batch at a time.** A transcript that names the prompt file of another batch is never counted. Two
     transcripts for one run give null, never a pick. (D22)
+48. **AC48 — red needs a note.** `annotate` refuses a `red` verdict whose `note` is missing, blank or not a string, and writes
+    nothing. Green verdicts stay as they are. (D25)
+49. **AC49 — the skill asks for it.** Step 5 tells the WARBOSS to write the note and what belongs in it. (D25)
 
 ## Verifies-with
 
 - Tests: `plugins/warboss-horde/test/run-ledger.test.mjs` — AC1–AC19.
-  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36.
+  `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36, AC49.
   `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
   `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
   `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC47.
+  `plugins/warboss-horde/test/ledger-annotate.test.mjs` — AC48.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.
