@@ -144,6 +144,10 @@ an owner question).
   about 30 days. For 29 of the 73 authoring reds the reason could not be found again. The note is the lessons log: it is
   written when the reason is known and stays in `verdicts.jsonl`. No separate file. Step 3 does not read it yet; that is a
   skill change that needs its own test.
+- **D26 `evidence` — no "unchecked numbers" rule yet (2026-12-17).** 25 of 73 past authoring reds had an expected value nobody
+  had checked. A map-generation task built to provoke this passed 3/3 on `80ce89ac90d9` at $2.13 and 9.1 minutes median, with
+  8 of 9 first tries green. The one red was this mistake and cost about a minute. An effect that small cannot be shown
+  with three runs per version, so the rule stays out until recorded notes show the mistake is still common.
 
 ## Interface
 
