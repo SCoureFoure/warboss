@@ -220,6 +220,9 @@ function prepare(argv) {
   }
   // This script describes the hidden tests, so it stays out of the snapshot too.
   fs.rmSync(path.join(snap, 'scripts', 'hone-batch.mjs'), { force: true });
+  // The hone skill and the review script describe the test itself, so a run must not learn that it is a test.
+  fs.rmSync(path.join(snap, 'scripts', 'hone-review.mjs'), { force: true });
+  fs.rmSync(path.join(snap, 'skills', 'hone'), { recursive: true, force: true });
 
   fs.mkdirSync(path.join(out, 'runs'));
   const runs = [];

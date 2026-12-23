@@ -1,6 +1,6 @@
 # Spec — Hone loop: the delegate skill improves from its own run outputs
 
-> Status: active (phases 1, 1.1, 1.2, 3a) · planned (phases 2–5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
+> Status: active (phases 1, 1.1, 1.2, 2a, 3a, 4) · planned (phases 2b, 3, 5) · Feature: hone-loop · Added: 2026-12-16 · Maps to: warboss-horde meta loop (`plugins/warboss-horde/scripts/ledger.mjs`, `scripts/run-stamp.mjs`, `skills/delegate/SKILL.md`)
 > Source of truth for how a delegate run is recorded, versioned and scored, so changes to the delegate skill can be judged against data.
 
 ## Requirement
@@ -32,7 +32,7 @@ builds that scoreboard and nothing else.
 | 2b | Lessons log, reading: Step 3 uses past notes | a tested gain on the battery | planned |
 | 3 | Eval battery: frozen tasks + hidden verify, K ≥ 3 runs per version | phase 2 shipped | planned |
 | 3a | Batch tooling: fixed tasks under `hone/tasks/`, `hone-batch.mjs prepare` and `score`, run by in-session subagents | phase 1.2 shipped (phase 2 moved after it, owner decision 2026-12-16) | **this spec, built** |
-| 4 | `/delegate-retro`: ≤ 5 proposals, before/after on the battery, owner approval, CHANGELOG, lesson promotion | phase 3 battery has ≥ 3 tasks | planned |
+| 4 | `/warboss-horde:hone`: review since the last one, ≤ 3 proposals, test one in a copy, compare, owner decides, decision log | phase 3 battery has ≥ 3 tasks | **this spec, built** |
 | 5 | Retro-due reminder hook (5 closed runs or 14 days since last retro) | phase 4 shipped | planned |
 
 Phases 2–5 get their own ACs when each one starts. They are listed here so the build order stays legible.
@@ -148,6 +148,12 @@ an owner question).
   had checked. A map-generation task built to provoke this passed 3/3 on `80ce89ac90d9` at $2.13 and 9.1 minutes median, with
   8 of 9 first tries green. The one red was this mistake and cost about a minute. An effect that small cannot be shown
   with three runs per version, so the rule stays out until recorded notes show the mistake is still common.
+- **D27 `intent` — the skill leads, the scripts count.** `/warboss-horde:hone` holds the judgment; `hone-review.mjs` gathers the
+  evidence and compares two results. It never starts an agent and never edits a skill.
+- **D28 `intent` — overlapping ranges are `unclear`.** With three runs per version a difference counts only when every run of one
+  side beats every run of the other. A quality gain over a few runs goes to the owner; a quality loss is always a reject.
+- **D29 `fiat` — the next review starts at the newest `reviewed` time.** Not at the decision time: failures recorded while a test
+  was running would be skipped.
 
 ## Interface
 
@@ -299,6 +305,16 @@ closed runs whose total is not null (null when there are none). `by_version` gro
 48. **AC48 — red needs a note.** `annotate` refuses a `red` verdict whose `note` is missing, blank or not a string, and writes
     nothing. Green verdicts stay as they are. (D25)
 49. **AC49 — the skill asks for it.** Step 5 tells the WARBOSS to write the note and what belongs in it. (D25)
+50. **AC50 — review.** `hone-review.mjs review` merges every repo under `--root` since the newest `reviewed` time, with the last
+    verdict per agent: first tries, reds by cause, notes, defects, earlier decisions. (D27, D29)
+51. **AC51 — review window and refusals.** `--since` overrides the log. No log means everything. Bad input is refused. (D29)
+52. **AC52 — decisions.** `decide` appends one complete decision. An incomplete one is refused and writes nothing. (D27)
+53. **AC53 — measures stay apart.** `compare` judges quality, time and cost per job, each alone. Overlap is `unclear`. (D14, D28)
+54. **AC54 — suggestion order.** Quality, then time, then cost. An unknown value is never a gain. No shared job is refused. (D28)
+55. **AC55 — shipped log.** Every decision in `hone/decisions.jsonl` is complete. (D27)
+56. **AC56 — skill doctrine.** The hone skill asks before spending, tests a copy, stays off the API and lets the owner decide. (D18, D19, D27)
+57. **AC57 — a run does not know.** The hone skill and its scripts never enter a snapshot. (D20)
+58. **AC58 — gate.** `hone-review.mjs` runs inline when the Bash gate is armed; the operator guard still holds. (D27)
 
 ## Verifies-with
 
@@ -306,6 +322,8 @@ closed runs whose total is not null (null when there are none). `by_version` gro
   `plugins/warboss-horde/test/delegate-doctrine.test.mjs` — AC20, AC36, AC49.
   `plugins/warboss-horde/test/runs-root.test.mjs` — AC21–AC29.
   `plugins/warboss-horde/test/run-scorecard.test.mjs` — AC30–AC35.
-  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC47.
+  `plugins/warboss-horde/test/hone-batch.test.mjs` — AC37–AC47, AC57.
   `plugins/warboss-horde/test/ledger-annotate.test.mjs` — AC48.
+  `plugins/warboss-horde/test/hone-review.test.mjs` — AC50–AC56.
+  `plugins/warboss-horde/test/bash-gate.test.mjs` — AC58.
 - Falsifies / experiment link: n/a for phase 1. Phase 2 may start once the board shows ≥ 5 closed runs.

@@ -42,9 +42,10 @@ const MARKER = path.join('.warboss-horde', 'gate.on');
 // dispatch in that window changes what `latest` means.
 // `resume-brief.mjs` is exempt for a different reason: its output IS the brief the
 // fresh main session boots from, and a runner returns only a 5-line tail.
-// Exempt only when the command is `node <ledger|dashboard|resume-brief>.mjs ...` with
+// `hone-review.mjs` likewise: its output IS the evidence the main session decides on.
+// Exempt only when the command is `node <ledger|dashboard|resume-brief|hone-review>.mjs ...` with
 // no shell operator outside quotes, so `node ledger.mjs x && rm -rf y` is not waved through.
-const CONTROL_PLANE = /^node\s+(?:"(?:[^"]*[\\/])?(?:ledger|dashboard|resume-brief)\.mjs"|'(?:[^']*[\\/])?(?:ledger|dashboard|resume-brief)\.mjs'|(?:\S*[\\/])?(?:ledger|dashboard|resume-brief)\.mjs)(?=\s|$)/;
+const CONTROL_PLANE = /^node\s+(?:"(?:[^"]*[\\/])?(?:ledger|dashboard|resume-brief|hone-review)\.mjs"|'(?:[^']*[\\/])?(?:ledger|dashboard|resume-brief|hone-review)\.mjs'|(?:\S*[\\/])?(?:ledger|dashboard|resume-brief|hone-review)\.mjs)(?=\s|$)/;
 const SHELL_OPERATORS = [';', '&', '|', '`', '$(', '>', '<', '\n'];
 const INLINE = /^WARBOSS_INLINE=1\s/;
 
