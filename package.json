@@ -22,7 +22,8 @@
     "viz": "node --env-file=.env --import tsx scripts/viz.ts",
     "e3": "node --env-file=.env --import tsx src/experiment/e3.ts",
     "e4": "node --env-file=.env --import tsx src/experiment/e4.ts",
-    "rescore": "tsx src/experiment/rescore.ts"
+    "rescore": "tsx src/experiment/rescore.ts",
+    "local-think": "tsx src/experiment/local-think.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.69.0"
