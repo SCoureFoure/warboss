@@ -1,0 +1,19 @@
+{
+  "name": "semver-compare",
+  "entry": "compareSemver",
+  "version": "1",
+  "signature": "(a: string, b: string) => -1 | 0 | 1",
+  "examples": [
+    { "name": "major-numeric",      "input": ["2.0.0", "10.0.0"],                 "expected": -1 },
+    { "name": "minor-decides",      "input": ["1.2.0", "1.1.9"],                  "expected": 1 },
+    { "name": "equal",              "input": ["1.0.0", "1.0.0"],                  "expected": 0 },
+    { "name": "prerelease-lower",   "input": ["1.0.0-alpha", "1.0.0"],            "expected": -1 },
+    { "name": "prerelease-numeric", "input": ["1.0.0-alpha.2", "1.0.0-alpha.11"], "expected": -1 },
+    { "name": "numeric-vs-alpha",   "input": ["1.0.0-alpha.1", "1.0.0-alpha.beta"], "expected": -1 },
+    { "name": "longer-set",         "input": ["1.0.0-alpha", "1.0.0-alpha.1"],    "expected": -1 },
+    { "name": "build-ignored",      "input": ["1.0.0+build.1", "1.0.0+build.2"],  "expected": 0 },
+    { "name": "invalid-leading-zero", "input": ["01.0.0", "1.0.0"],               "expected": "<throws>", "throws": true },
+    { "name": "invalid-missing-patch", "input": ["1.0", "1.0.0"],                 "expected": "<throws>", "throws": true }
+  ],
+  "armCSubset": ["major-numeric", "prerelease-lower", "build-ignored"]
+}
