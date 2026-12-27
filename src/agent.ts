@@ -49,11 +49,11 @@ export interface MessagesClient {
   };
 }
 
-/** Adaptive thinking is Opus/Sonnet-tier; Haiku does not take it. */
-export interface ThinkingConfig {
-  type: "adaptive";
-  display?: "summarized" | "omitted";
-}
+/** Adaptive thinking (Claude Opus/Sonnet tiers), or explicitly off. Ollama thinks when the field is
+ *  absent, so a local model that must not think needs `{ type: "disabled" }` sent explicitly. */
+export type ThinkingConfig =
+  | { type: "adaptive"; display?: "summarized" | "omitted" }
+  | { type: "disabled" };
 
 export interface GenerateOptions {
   /** The decided environment: prose requirement, frozen contract slice, feedback. */
@@ -84,6 +84,8 @@ export interface GenerateResult {
 export interface AgentDefaults {
   system?: string;
   maxTokens?: number;
+  /** Per-agent thinking default; a per-call `thinking` wins. */
+  thinking?: ThinkingConfig;
   /** Injectable for tests; defaults to a lazily-constructed shared SDK client. */
   client?: MessagesClient;
 }
@@ -99,6 +101,7 @@ export class Agent {
     const system = opts.system ?? this.defaults.system ?? GRUNT_DOGMA;
     const maxTokens = opts.maxTokens ?? this.defaults.maxTokens ?? 4096;
     const client = this.defaults.client ?? defaultClient();
+    const thinking = opts.thinking ?? this.defaults.thinking;
 
     const started = performance.now();
     const res = await client.messages.create({
@@ -107,8 +110,8 @@ export class Agent {
       system,
       // Cast through unknown: adaptive thinking is valid at the API but the
       // installed SDK's ThinkingConfigParam union may lag behind the model.
-      ...(opts.thinking
-        ? { thinking: opts.thinking as unknown as Anthropic.ThinkingConfigParam }
+      ...(thinking
+        ? { thinking: thinking as unknown as Anthropic.ThinkingConfigParam }
         : {}),
       ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
       messages: [{ role: "user", content: opts.prompt }],

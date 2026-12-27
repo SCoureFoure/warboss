@@ -100,3 +100,25 @@ test("temperature absent when unset", async () => {
   await agent.generate({ prompt: "p" });
   assert.equal(body?.temperature, undefined);
 });
+
+test("local-models AC1 per-agent thinking default is sent when the call sets none", async () => {
+  const ledger = new Ledger();
+  let body: Anthropic.MessageCreateParamsNonStreaming | undefined;
+  const agent = new Agent(TIERS.LOW, ledger, {
+    client: fakeClient("ok", (b) => (body = b)),
+    thinking: { type: "disabled" },
+  });
+  await agent.generate({ prompt: "p" });
+  assert.deepEqual(body?.thinking, { type: "disabled" });
+});
+
+test("local-models AC2 per-call thinking overrides the agent default", async () => {
+  const ledger = new Ledger();
+  let body: Anthropic.MessageCreateParamsNonStreaming | undefined;
+  const agent = new Agent(TIERS.LOW, ledger, {
+    client: fakeClient("ok", (b) => (body = b)),
+    thinking: { type: "disabled" },
+  });
+  await agent.generate({ prompt: "p", thinking: { type: "adaptive" } });
+  assert.deepEqual(body?.thinking, { type: "adaptive" });
+});

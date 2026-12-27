@@ -25,6 +25,7 @@ export interface AttemptRecord {
   feedback: string;
   costUsd: number;
   wallMs: number;
+  failedTries: number;
 }
 
 export interface LoopResult {
@@ -77,10 +78,13 @@ export async function runLoop(opts: LoopOptions): Promise<LoopResult> {
     let costUsd = 0;
     let wallMs = 0;
     let generationFailed = false;
+    let failedMs = 0;
+    let failedTries = 0;
 
     const MAX_API_TRIES = 3;
     let apiSuccess = false;
     for (let t = 0; t < MAX_API_TRIES; t++) {
+      const t0 = performance.now();
       try {
         const result = await opts.agent.generate({
           prompt: currentPrompt,
@@ -91,10 +95,12 @@ export async function runLoop(opts: LoopOptions): Promise<LoopResult> {
         });
         text = result.text;
         costUsd = result.costUsd;
-        wallMs = result.wallMs;
+        wallMs = failedMs + result.wallMs;
         apiSuccess = true;
         break;
       } catch {
+        failedMs += performance.now() - t0;
+        failedTries++;
         if (t === MAX_API_TRIES - 1) {
           generationFailed = true;
         }
@@ -103,6 +109,7 @@ export async function runLoop(opts: LoopOptions): Promise<LoopResult> {
 
     if (!apiSuccess) {
       generationFailed = true;
+      wallMs = failedMs;
     }
 
     const code = generationFailed ? undefined : extractCode(text ?? "");
@@ -122,6 +129,7 @@ export async function runLoop(opts: LoopOptions): Promise<LoopResult> {
         feedback: "",
         costUsd,
         wallMs,
+        failedTries,
       };
       attempts.push(record);
       totalCostUsd += costUsd;
@@ -152,6 +160,7 @@ export async function runLoop(opts: LoopOptions): Promise<LoopResult> {
       feedback: judged.feedback,
       costUsd,
       wallMs,
+      failedTries,
     };
     attempts.push(record);
     totalCostUsd += costUsd;
