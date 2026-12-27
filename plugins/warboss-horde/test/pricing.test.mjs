@@ -80,6 +80,7 @@ test('tiers.json carries the 2026-10 price sheet for every model id seen in use'
     'claude-opus-4-8': [5, 25, 0.5, 6.25, 10],
     'claude-opus-4-5-20251101': [5, 25, 0.5, 6.25, 10],
     'claude-opus-4-1-20250805': [15, 75, 1.5, 18.75, 30],
+    'claude-sonnet-5-6': [2, 10, 0.1, 2.5, 4],
     'claude-sonnet-5-5': [2, 10, 0.1, 2.5, 4],
     'claude-sonnet-5': [2, 10, 0.2, 2.5, 4],
     'claude-sonnet-4-6': [3, 15, 0.3, 3.75, 6],
