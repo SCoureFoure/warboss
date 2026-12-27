@@ -71,10 +71,14 @@ a request with no `thinking` field still thinks (Ollama's default for qwen3), an
 11. AC11 — `runLocalThink` with an arm that is not `think` or `nothink`, or with an empty arm list,
     throws before writing anything. An unknown arm would send no `thinking` field, and Ollama would
     then think by default under a "nothink"-looking label.
+12. AC12 — each session record carries `failedCalls` = the sum of its attempts' `failedTries`
+    (loop-core rev 4), and its `wallMs` includes that failed time. A client that throws on its
+    first call and then returns good code gives `failedCalls: 1` for the first session and 0 for
+    the rest.
 
 ## Verifies-with
 
 - Tests: `test/agent.test.ts` (AC1, AC2), `test/local.test.ts` (AC3–AC5),
-  `test/local-think.test.ts` (AC6–AC11).
+  `test/local-think.test.ts` (AC6–AC12).
 - Experiment: `npm run local-think` against the desktop Ollama. No pre-registered pass bar: the
   run measures the trade-off, and the owner decides per warboss tier from the numbers.

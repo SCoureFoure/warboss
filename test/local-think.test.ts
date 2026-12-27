@@ -156,3 +156,33 @@ test("local-models AC10 dead run only when live", async () => {
   const offline = await runLocalThink({ ...base, out: tempDir(), client: fake(BAD) });
   assert.equal(offline.deadRun, false);
 });
+
+test("local-models AC12 sessions count failed calls", async () => {
+  const good = fake(GOOD);
+  let calls = 0;
+  const client: MessagesClient = {
+    messages: {
+      async create(body) {
+        calls++;
+        if (calls === 1) throw new Error("timeout");
+        return good.messages.create(body);
+      },
+    },
+  };
+  const { artifactPath } = await runLocalThink({
+    n: 1,
+    task: "greet",
+    tasksDir: makeTasksDir(),
+    out: tempDir(),
+    client,
+  });
+  const artifact = JSON.parse(readFileSync(artifactPath, "utf8"));
+  const think = artifact.sessions.find((s: { arm: string }) => s.arm === "think");
+  const nothink = artifact.sessions.find((s: { arm: string }) => s.arm === "nothink");
+  assert.equal(think.sessionIndex, 0);
+  assert.equal(think.failedCalls, 1);
+  assert.equal(think.green, true);
+  assert.equal(nothink.sessionIndex, 0);
+  assert.equal(nothink.failedCalls, 0);
+  assert.equal(nothink.green, true);
+});

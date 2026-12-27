@@ -1,6 +1,6 @@
 # Spec — loop-core (retry-in-place: the core loop)
 
-> Status: active · **rev 3** (2026-07-02: stall detection upgraded from exact consecutive string equality to two mechanical triggers — code-repeat over the unbroken run (catches A→B→A oscillation) and behavioral-signature repeat (catches textually different code with identical outcomes on every contract example, where the next retry prompt would be byte-identical to one that already failed). Both trackers reset on a `generationFailed` attempt, preserving rev 2's AC12 pair-break rule) · rev 2 (2026-06-10: AC12 stall-pair break + AC6 wording — H-6 review findings) · Feature: loop-core · Added: 2026-06-10 · Maps to: PLAN Phase 2b (core loop), "Loop mechanics" section
+> Status: active · **rev 4** (2026-12-26: a throwing try's wall time is added to its attempt, counted in `failedTries`; ledger rule unchanged) · rev 3 (2026-07-02: stall detection upgraded from exact consecutive string equality to two mechanical triggers — code-repeat over the unbroken run (catches A→B→A oscillation) and behavioral-signature repeat (catches textually different code with identical outcomes on every contract example, where the next retry prompt would be byte-identical to one that already failed). Both trackers reset on a `generationFailed` attempt, preserving rev 2's AC12 pair-break rule) · rev 2 (2026-06-10: AC12 stall-pair break + AC6 wording — H-6 review findings) · Feature: loop-core · Added: 2026-06-10 · Maps to: PLAN Phase 2b (core loop), "Loop mechanics" section
 > Source of truth for the product's heart: `grunt generates → membrane judges
 > (pass/fail + feedback) → retry-in-place until green`. E1b later orchestrates
 > arms OVER this module; the loop itself is durable product infrastructure, not
@@ -68,7 +68,8 @@ src/loop.ts:
     vector: readonly boolean[];   // judge vector over CONTRACT examples ([] when generationFailed)
     feedback: string;             // what was (or would be) sent to the next attempt
     costUsd: number;
-    wallMs: number;
+    wallMs: number;               // rev 4: includes time spent in failed tries
+    failedTries: number;          // rev 4: tries in this attempt that threw (0..3)
   }
 
   interface LoopResult {
@@ -137,6 +138,16 @@ src/loop.ts:
   metered. All 3 tries throwing → the attempt is recorded
   `generationFailed: true` (cost 0) and the loop continues. This is
   infrastructure, not loop semantics.
+  _(rev 4, 2026-12-26)_ The ledger rule is unchanged: only billed calls are
+  metered. But the WALL TIME of a throwing try is real time the session spent,
+  so the loop measures each try itself (`performance.now()` around the
+  `generate` call) and adds every throwing try's elapsed time to that attempt's
+  `wallMs`, counted in `failedTries`. On a successful try the attempt's `wallMs`
+  = failed-try time + the agent's reported `wallMs`. With no throwing try both
+  fields are exactly as before (`failedTries` 0). Why: against a local Ollama
+  server, 5-minute server timeouts are routine under GPU contention; without
+  this, a session that lost 15 minutes to timeouts reported only its successful
+  calls' time, and seconds-per-green came out too low.
 - **Feedback granularity** is passed straight through to `judge` — the loop
   does not post-process feedback text. `revealInFeedback` stays at its default
   (`true`, since no battery is passed): contract examples are exactly the
@@ -220,10 +231,21 @@ src/loop.ts:
 16. **AC16 — no false stall on distinct sequences** *(rev 3)*. Script wrong A →
     wrong B → correct C (all distinct code and behavior) → `status: "green"`
     at attempt 3 (the trackers never misfire on genuine progress).
+17. **AC17 — failed-try time is counted** *(rev 4)*. Client that waits 30 ms
+    then throws on call 1, then returns the correct impl → 1 attempt,
+    `failedTries: 1`, attempt `wallMs` ≥ 30, `result.wallMs` equals the
+    attempt's `wallMs`, exactly 1 ledger entry (AC10 unchanged).
+18. **AC18 — all tries failing still reports time** *(rev 4)*. Client that
+    waits 10 ms then always throws, budget 2 → 2 attempts, each
+    `generationFailed: true`, `failedTries: 3`, `wallMs` ≥ 30;
+    `result.wallMs` = sum of the attempts' `wallMs`; 0 ledger entries.
+19. **AC19 — no failure, no change** *(rev 4)*. Correct-first-try client →
+    attempt `failedTries: 0` and attempt `wallMs` equals the ledger entry's
+    `wallMs`.
 
 ## Verifies-with
 
-- Tests: `test/loop.test.ts` — AC1–AC16, offline, fake `MessagesClient`
+- Tests: `test/loop.test.ts` — AC1–AC19, offline, fake `MessagesClient`
   (reuse the capture pattern from `test/e1a.test.ts`).
 - Integration: E1b (when funded) drives this module live; until then a manual
   smoke `runLoop` against duration-parse with a live key is optional, not CI.

@@ -35,6 +35,7 @@ export interface LocalSessionRecord {
   readonly finalScore: number;
   readonly wallMs: number;
   readonly outputTokens: number;
+  readonly failedCalls: number;
 }
 
 export interface LocalArmAnalysis {
@@ -105,6 +106,7 @@ async function runSession(
     finalScore,
     wallMs: loopResult.wallMs,
     outputTokens: ledger.totals({ arm, sessionIndex }).outputTokens,
+    failedCalls: loopResult.attempts.reduce((s, a) => s + a.failedTries, 0),
   };
 }
 
@@ -240,7 +242,10 @@ export async function runLocalThink(
         ` meanAttempts=${a.meanAttempts.toFixed(2)}` +
         ` meanWall=${a.meanWallSec.toFixed(1)}s` +
         ` secPerGreen=${a.secPerGreen === Infinity ? "∞" : a.secPerGreen.toFixed(1)}` +
-        ` meanOutTok=${a.meanOutputTokens.toFixed(0)}`,
+        ` meanOutTok=${a.meanOutputTokens.toFixed(0)}` +
+        ` failedCalls=${sessions
+          .filter((s) => s.arm === arm)
+          .reduce((s, r) => s + r.failedCalls, 0)}`,
     );
   }
   console.log(`\nArtifact:   ${artifactPath}`);

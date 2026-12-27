@@ -543,3 +543,82 @@ test("AC16 green on repeated-tracker-safe sequence: wrong A, wrong B, correct C 
   assert.equal(result.attemptsUsed, 3);
   assert.equal(result.attempts.length, 3);
 });
+
+// ── AC17–AC19 ────────────────────────────────────────────────────────────────
+
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+test("AC17 failed-try time is counted in the attempt", async () => {
+  let callCount = 0;
+  const client: MessagesClient = {
+    messages: {
+      create: async () => {
+        const n = callCount++;
+        if (n === 0) {
+          await delay(30);
+          throw new Error("transient");
+        }
+        return {
+          content: [{ type: "text", text: fence(CORRECT_ADD) }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        } as unknown as Anthropic.Message;
+      },
+    },
+  };
+  const { agent, ledger } = makeAgent(client);
+
+  const result = await runLoop({
+    agent,
+    contract: ADD_CONTRACT,
+    prompt: "implement add",
+  });
+
+  assert.equal(result.attemptsUsed, 1);
+  assert.equal(result.status, "green");
+  assert.equal(result.attempts[0]!.failedTries, 1);
+  assert.ok(result.attempts[0]!.wallMs >= 28, `wallMs ${result.attempts[0]!.wallMs} >= 28`);
+  assert.equal(result.wallMs, result.attempts[0]!.wallMs);
+  assert.equal(ledger.all().length, 1);
+});
+
+test("AC18 all tries failing still reports their time", async () => {
+  const client: MessagesClient = {
+    messages: {
+      create: async () => {
+        await delay(10);
+        throw new Error("always fails");
+      },
+    },
+  };
+  const { agent, ledger } = makeAgent(client);
+
+  const result = await runLoop({
+    agent,
+    contract: ADD_CONTRACT,
+    prompt: "implement add",
+    budget: 2,
+  });
+
+  assert.equal(result.attemptsUsed, 2);
+  assert.equal(result.attempts.length, 2);
+  for (const a of result.attempts) {
+    assert.equal(a.generationFailed, true);
+    assert.equal(a.failedTries, 3);
+    assert.ok(a.wallMs >= 28, `wallMs ${a.wallMs} >= 28`);
+  }
+  assert.equal(result.wallMs, result.attempts[0]!.wallMs + result.attempts[1]!.wallMs);
+  assert.equal(ledger.all().length, 0);
+});
+
+test("AC19 no failure leaves wallMs as the agent reported it", async () => {
+  const { agent, ledger } = makeAgent(fakeClient(fence(CORRECT_ADD)));
+
+  const result = await runLoop({
+    agent,
+    contract: ADD_CONTRACT,
+    prompt: "implement add",
+  });
+
+  assert.equal(result.attempts[0]!.failedTries, 0);
+  assert.equal(result.attempts[0]!.wallMs, ledger.all()[0]!.wallMs);
+});
